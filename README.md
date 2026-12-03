@@ -1,5 +1,6 @@
 # Assistant
 
-Offline, English-only, zero-root Android voice control for Oppo Reno 10 5G / ColorOS 15. Development starts with a foreground speech benchmark, not a production assistant. The final wake word is deliberately undecided. No autonomous messaging or arbitrary accessibility actions.
+Offline, English-only, zero-root voice control for Oppo Reno 10 5G (ColorOS 15). 
+Current phase: foreground speech recognition benchmark. No commands execute yet; no background microphone; no network permission. Wake word intentionally undecided.
 
-See `AGENTS.md` and `docs/ENGINEERING.md` for scope and acceptance gates as they are added.
+See [AGENTS.md](AGENTS.md), [engineering contract](docs/ENGINEERING.md), and [model provenance](docs/MODELS.md).

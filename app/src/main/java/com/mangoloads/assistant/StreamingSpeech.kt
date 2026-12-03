@@ -1,0 +1,30 @@
+package com.mangoloads.assistant
+
+import android.content.res.AssetManager
+import com.k2fsa.sherpa.onnx.*
+
+/** Single-owner native resources. All calls on the capture worker. */
+class StreamingSpeech(assets: AssetManager) : AutoCloseable {
+    private val recognizer = OnlineRecognizer(assets, OnlineRecognizerConfig(
+        modelConfig = OnlineModelConfig(
+            transducer = OnlineTransducerModelConfig("asr/encoder.onnx", "asr/decoder.onnx", "asr/joiner.onnx"),
+            tokens = "asr/tokens.txt", numThreads = 2, provider = "cpu", modelType = "zipformer"
+        ),
+        endpointConfig = EndpointConfig(
+            rule1 = EndpointRule(false, 3.0f, 0.0f),
+            rule2 = EndpointRule(true, 0.45f, 0.0f),
+            rule3 = EndpointRule(false, 0.0f, 10.0f)
+        ),
+        enableEndpoint = true, decodingMethod = "greedy_search"
+    ))
+    private val stream = try { recognizer.createStream() } catch (t: Throwable) {
+        recognizer.release(); throw t
+    }
+    fun accept(samples: FloatArray) {
+        stream.acceptWaveform(samples, 16000)
+        while (recognizer.isReady(stream)) recognizer.decode(stream)
+    }
+    fun text(): String = recognizer.getResult(stream).text.trim()
+    fun endpoint(): Boolean = recognizer.isEndpoint(stream)
+    override fun close() { try { stream.release() } finally { recognizer.release() } }
+}

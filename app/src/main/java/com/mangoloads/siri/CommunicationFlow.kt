@@ -9,6 +9,10 @@ import android.os.SystemClock
 import android.provider.ContactsContract
 import android.text.InputFilter
 import android.view.WindowManager
+import android.view.Gravity
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.widget.ScrollView
 import android.widget.EditText
 
 internal class CommunicationFlow(
@@ -105,9 +109,11 @@ internal class CommunicationFlow(
             CommunicationChannel.SMS, CommunicationChannel.WHATSAPP -> "Review and tap Send in the destination app."
             CommunicationChannel.WHATSAPP_VIDEO -> "Use WhatsApp's video button to place the call."
         }
+        val card = FridayCard(activity).apply {
+            render(CardPhase.CONFIRMATION, "${recipient.name}\n${recipient.number}$detail\n\n$instruction", channel.label)
+        }
         val review = AlertDialog.Builder(activity)
-            .setTitle(channel.label)
-            .setMessage("${recipient.name}\n${recipient.number}$detail\n\n$instruction")
+            .setView(ScrollView(activity).apply { addView(card) })
             .setNegativeButton("Cancel") { _, _ -> confirmation.cancel() }
             .setPositiveButton(destination) { _, _ ->
                 val confirmed = confirmation.consume(pending, SystemClock.elapsedRealtime(), allowed())
@@ -115,6 +121,12 @@ internal class CommunicationFlow(
             }.create()
         review.setOnCancelListener { confirmation.cancel() }
         show(review)
+        review.window?.apply {
+            setGravity(Gravity.TOP or Gravity.CENTER_HORIZONTAL)
+            val offset = (16 * activity.resources.displayMetrics.density).toInt()
+            attributes = attributes.apply { y = offset }
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        }
         review.window?.decorView?.postDelayed({
             if (dialog === review && review.isShowing) {
                 confirmation.cancel()

@@ -65,6 +65,8 @@ class MainActivity : Activity() {
     private var importing = false
     private lateinit var modelButton: Button
     private lateinit var confirmationButton: Button
+    private lateinit var interactionCard: FridayCard
+    private val dismissCard = Runnable { interactionCard.clear() }
     private val confirmation = ManualCommandConfirmation()
     private val communications by lazy {
         CommunicationFlow(this, { canUseFriday() && power.enabled && !thermallyLimited }) { status.text = it }
@@ -122,6 +124,8 @@ class MainActivity : Activity() {
             }
         }
         layout.addView(cameraActivation, LinearLayout.LayoutParams(-1, -2))
+        interactionCard = FridayCard(this).apply { clear() }
+        layout.addView(interactionCard, LinearLayout.LayoutParams(-1, -2))
         layout.addView(TextView(this).apply { text = "Friday · audio benchmark"; textSize = 24f })
         layout.addView(TextView(this).apply {
             text = "English only. Tap to test, then speak after Ready. Review the matched command and tap to request the handoff. Voice alone cannot execute it."
@@ -248,13 +252,15 @@ class MainActivity : Activity() {
                     if (command is NativeCommand.Communication) {
                         communications.pick(command.channel)
                     } else {
-                        status.text = controls.request(command)
-                        Toast.makeText(this@MainActivity, status.text, Toast.LENGTH_SHORT).show()
+                        val outcome = controls.request(command)
+                        status.text = outcome
+                        showCard(if (outcome == "Handoff requested") CardPhase.REQUESTED else CardPhase.ERROR,
+                            if (outcome == "Handoff requested") command.label else outcome, dismiss = true)
                     }
                 }
             }
         }
-        layout.addView(confirmationButton)
+        interactionCard.addControl(confirmationButton)
         layout.addView(Button(this).apply {
             text = "Prepare call or message"
             setOnClickListener {
@@ -527,7 +533,16 @@ class MainActivity : Activity() {
         powerChanged()
     }
 
+    private fun showCard(phase: CardPhase, detail: String, dismiss: Boolean = false) {
+        if (!canUseFriday()) return
+        interactionCard.removeCallbacks(dismissCard)
+        interactionCard.render(phase, detail)
+        if (dismiss) interactionCard.postDelayed(dismissCard, 3500)
+    }
+
     private fun hideConfirmation() {
+        interactionCard.removeCallbacks(dismissCard)
+        interactionCard.clear()
         confirmation.cancel()
         confirmationButton.visibility = View.GONE
     }
@@ -548,8 +563,11 @@ class MainActivity : Activity() {
         renderAccess()
         super.onPause()
     }
-    private fun update(t: SessionToken, message: String) = runOnUiThread {
-        if (canUseFriday() && gate.current(t)) status.text = message
+    private fun update(t: SessionToken, message: String, phase: CardPhase = CardPhase.LISTENING) = runOnUiThread {
+        if (canUseFriday() && gate.current(t)) {
+            status.text = message
+            showCard(phase, message)
+        }
     }
     private fun callMode(manager: AudioManager) = manager.mode == AudioManager.MODE_IN_CALL || manager.mode == AudioManager.MODE_IN_COMMUNICATION || manager.mode == AudioManager.MODE_RINGTONE
     private fun start(wakeTest: Boolean = false, drill: WakeEnrollment? = null, practice: Drill? = null) {
@@ -566,6 +584,7 @@ class MainActivity : Activity() {
         }
         token = t; workerActive = true; button.text = "Cancel"; status.text = "Loading model…"
         renderModel()
+        showCard(CardPhase.ACTIVATING, "")
         Thread({
             var mic: AudioRecord? = null
             var speech: StreamingAsr? = null
@@ -672,6 +691,7 @@ class MainActivity : Activity() {
                     decodeNs += SystemClock.elapsedRealtimeNanos() - start
                     pcm.fill(0); samples.fill(0f); filled = 0
                     if (ended && SystemClock.elapsedRealtime() < deadline && gate.finalizing(t)) {
+                        update(t, "", CardPhase.PROCESSING)
                         // Release the microphone before final text extraction and native teardown.
                         rec.stop()
                         callback?.let { rec.unregisterAudioRecordingCallback(it) }; callback = null
@@ -723,7 +743,9 @@ class MainActivity : Activity() {
                                 val match = preview?.instruction == practice.command
                                 status.text = try {
                                     practiceVault.record(practice, match)
-                                    if (match) "Practice matched" else "Practice did not match"
+                                    val summary = if (match) "Practice matched" else "Practice did not match"
+                                    showCard(CardPhase.RESULT, summary, dismiss = true)
+                                    summary
                                 } catch (_: Exception) {
                                     "Practice history could not be saved"
                                 }
@@ -732,21 +754,31 @@ class MainActivity : Activity() {
                                 val usable = peak >= 250 && clipped <= maxOf(1L, captured / 100)
                                 val advanced = drill.record(drillResult == true, usable)
                                 status.text = if (advanced) drill.instruction else "Retry with clearer audio. ${drill.instruction}"
+                                showCard(CardPhase.RESULT, status.text.toString(), dismiss = true)
                                 if (drill.complete) { enrollment = null; renderModel() }
                             } else if (canUseFriday()) status.text = when {
                                 gate.current(t) -> {
                                     val result = preview
                                     val instruction = result?.instruction
                                     if (practice == null && !wakeTest && result != null && instruction != null) {
+                                        showCard(CardPhase.CONFIRMATION, "")
                                         confirmation.offer(result, SystemClock.elapsedRealtime())
                                         confirmationButton.text = instruction.label
                                         confirmationButton.visibility = View.VISIBLE
                                         confirmationButton.postDelayed({ if (gate.current(t)) hideConfirmation() }, 20_000)
+                                    } else {
+                                        showCard(CardPhase.RESULT, instruction?.label ?: outcome, dismiss = true)
                                     }
                                     (result?.let { "Preview: " + (instruction?.label ?: it.command.name) + "\n" } ?: "") + metrics
                                 }
-                                s.state == AudioState.ERROR || s.state == AudioState.SUSPENDED -> "Stopped: ${s.reason}"
-                                else -> "Stopped — no action executed"
+                                s.state == AudioState.ERROR || s.state == AudioState.SUSPENDED -> {
+                                    showCard(CardPhase.ERROR, outcome, dismiss = true)
+                                    "Stopped: ${s.reason}"
+                                }
+                                else -> {
+                                    showCard(CardPhase.RESULT, outcome, dismiss = true)
+                                    "Stopped — no action executed"
+                                }
                             }
                         }
                     }

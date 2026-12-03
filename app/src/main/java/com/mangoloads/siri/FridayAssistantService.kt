@@ -9,8 +9,6 @@ import android.service.voice.VoiceInteractionSession
 import android.service.voice.VoiceInteractionSessionService
 import android.view.View
 import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.TextView
 
 /** The system-bound process contains no model or recording engine. */
 class FridayAssistantService : VoiceInteractionService() {
@@ -30,12 +28,9 @@ private class FridayAssistantSession(context: Context) : VoiceInteractionSession
         setDisabledShowContext(SHOW_WITH_ASSIST or SHOW_WITH_SCREENSHOT)
     }
 
-    override fun onCreateContentView(): View = LinearLayout(context).apply {
-        orientation = LinearLayout.VERTICAL
-        val padding = (24 * resources.displayMetrics.density).toInt()
-        setPadding(padding, padding, padding, padding)
-        addView(TextView(context).apply { text = "Friday"; textSize = 22f })
-        addView(Button(context).apply {
+    override fun onCreateContentView(): View = FridayCard(context).apply {
+        render(CardPhase.RESULT, title = "Friday")
+        addControl(Button(context).apply {
             text = "Open Friday"
             setOnClickListener {
                 if (context.getSystemService(KeyguardManager::class.java)?.isDeviceLocked != false) {

@@ -9,7 +9,18 @@ concurrency:
   group: assistant-main-validation
   cancel-in-progress: false
 jobs:
+  audit-kws:
+    if: github.event_name == 'push' && startsWith(github.event.head_commit.message, 'KWS audit:')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Inspect the official English KWS archive
+        run: bash scripts/audit-kws.sh
   validate:
+    if: github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'KWS audit:')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

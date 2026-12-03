@@ -77,6 +77,8 @@ class MainActivity : Activity() {
         if (thermallyLimited) suspendCapture("Listening suspended while the device cools")
         if (canUseFriday()) renderModel()
     }
+    private val practiceVault by lazy { PracticeVault(this) }
+    private lateinit var practiceButton: Button
     private lateinit var status: TextView
     private lateinit var button: Button
     private val gate = AudioGate()
@@ -174,6 +176,53 @@ class MainActivity : Activity() {
             }
         }
         layout.addView(powerButton)
+        practiceButton = Button(this).apply {
+            text = "Practice a command"
+            setOnClickListener {
+                if (!canUseFriday() || !power.enabled || thermallyLimited || workerActive) return@setOnClickListener
+                if (!permitted()) {
+                    requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 100)
+                    return@setOnClickListener
+                }
+                try {
+                    val drill = practiceVault.read().recommended()
+                    val dialog = android.app.AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Practice only")
+                        .setMessage("Say “${drill.prompt}”. Friday stores an encrypted match count. Practice cannot request an action.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Start") { _, _ -> start(practice = drill) }
+                        .create()
+                    noticeDialog = dialog
+                    dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    dialog.show()
+                } catch (_: Exception) {
+                    status.text = "Practice history unavailable"
+                }
+            }
+        }
+        layout.addView(practiceButton)
+        layout.addView(Button(this).apply {
+            text = "Reset practice history"
+            setOnClickListener {
+                if (!canUseFriday() || workerActive) return@setOnClickListener
+                val dialog = android.app.AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Delete practice history?")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Delete") { _, _ ->
+                        if (canUseFriday() && !workerActive) {
+                            status.text = try {
+                                practiceVault.reset()
+                                "Practice history deleted"
+                            } catch (_: Exception) {
+                                "Could not delete practice history"
+                            }
+                        }
+                    }.create()
+                noticeDialog = dialog
+                dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                dialog.show()
+            }
+        })
         layout.addView(Button(this).apply {
             text = "Set default assistant"
             setOnClickListener {
@@ -330,6 +379,7 @@ class MainActivity : Activity() {
         enrollmentButton.visibility = if (ready && wakeVault.installed() != null) View.VISIBLE else View.GONE
         enrollmentButton.isEnabled = enabled && !workerActive && !importing
         enrollmentButton.text = if (enrollment == null) "Start wake enrollment" else "Stop wake enrollment"
+        practiceButton.isEnabled = enabled && ready && !workerActive && !importing
         cameraActivation.setAvailable(enabled && ready && !importing && !workerActive)
         if (!workerActive) button.isEnabled = enabled && ready && !importing
     }
@@ -472,7 +522,7 @@ class MainActivity : Activity() {
         if (canUseFriday() && gate.current(t)) status.text = message
     }
     private fun callMode(manager: AudioManager) = manager.mode == AudioManager.MODE_IN_CALL || manager.mode == AudioManager.MODE_IN_COMMUNICATION || manager.mode == AudioManager.MODE_RINGTONE
-    private fun start(wakeTest: Boolean = false, drill: WakeEnrollment? = null) {
+    private fun start(wakeTest: Boolean = false, drill: WakeEnrollment? = null, practice: Drill? = null) {
         if (!canUseFriday() || !power.enabled || thermallyLimited || workerActive || !permitted()) return
         hideConfirmation()
         val model = vault.installed() ?: return
@@ -538,7 +588,7 @@ class MainActivity : Activity() {
                 rec.startRecording()
                 check(rec.recordingState == AudioRecord.RECORDSTATE_RECORDING)
                 if (!gate.capturing(t)) return@Thread
-                update(t, drill?.instruction ?: if (wakeTest) "Ready — say ${WakeConfig.PHRASE} and a command" else "Ready — speak now")
+                update(t, practice?.let { "Ready — say ${it.prompt}" } ?: drill?.instruction ?: if (wakeTest) "Ready — say ${WakeConfig.PHRASE} and a command" else "Ready — speak now")
                 var deadline = SystemClock.elapsedRealtime() + if (wakeTest) 8_000 else 12_000
                 var filled = 0
                 while (gate.current(t) && SystemClock.elapsedRealtime() < deadline) {
@@ -638,7 +688,15 @@ class MainActivity : Activity() {
                             report = metrics
                             val s = gate.snapshot()
                             if (canUseFriday() && !power.enabled) status.text = "Off"
-                            else if (canUseFriday() && drill != null && drill === enrollment && drillResult != null &&
+                            else if (canUseFriday() && practice != null && gate.current(t)) {
+                                val match = preview?.instruction == practice.command
+                                status.text = try {
+                                    practiceVault.record(practice, match)
+                                    if (match) "Practice matched" else "Practice did not match"
+                                } catch (_: Exception) {
+                                    "Practice history could not be saved"
+                                }
+                            } else if (canUseFriday() && drill != null && drill === enrollment && drillResult != null &&
                                 s.state != AudioState.ERROR && s.state != AudioState.SUSPENDED) {
                                 val usable = peak >= 250 && clipped <= maxOf(1L, captured / 100)
                                 val advanced = drill.record(drillResult == true, usable)
@@ -648,7 +706,7 @@ class MainActivity : Activity() {
                                 gate.current(t) -> {
                                     val result = preview
                                     val instruction = result?.instruction
-                                    if (!wakeTest && result != null && instruction != null) {
+                                    if (practice == null && !wakeTest && result != null && instruction != null) {
                                         confirmation.offer(result, SystemClock.elapsedRealtime())
                                         confirmationButton.text = instruction.label
                                         confirmationButton.visibility = View.VISIBLE

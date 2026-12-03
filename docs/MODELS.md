@@ -13,3 +13,5 @@ Wake KWS candidate sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01, not pac
 - No production model selection or comparative benchmark result. The baseline remains provisional; no duplicate runtime added.
 
 - Moonshine Tiny Streaming is 34M parameters (distinct from legacy 27M Tiny); Small Streaming 123M. Publisher WER is not command accuracy or a device benchmark. Both remain untested challengers.
+
+- ORT 1.28.2 MIT license and full ThirdPartyNotices recovered from Intel fork at 33ca9628233dc8f002435e868d4c2e9f82766ca1 (VERSION_NUMBER 1.28.2). Original source notice set and model attribution added to app assets. Exact binary provenance CI pending.

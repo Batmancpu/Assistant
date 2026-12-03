@@ -47,9 +47,9 @@ F. Production criteria: target wake feedback <=200ms after detected phrase; p95 
 G. Handoff complete context, final SHA, tests, signed asset/digest and verification, outstanding device checks, known limitations, one short user instruction for installation/permissions/testing. No more manual work than truly unavoidable.
 
 ## Current owner / next action
-- No agent currently claimed in repo as of documentation checkpoint. Next: Agent 1 AUDIO-CORE; Agent 2 read-only until verified handoff.
+- Agent 1 AUDIO-CORE claimed 2026-12-03 at exact starting SHA 87226939701d1e30555dd1200e464d4e4b3d8e75. Agent 2 remains read-only until explicitly cleared.
 - Final wake phrase pending owner; does not block prototype.
-- First CI baseline green; next action audit source/lifecycle and model provenance, implement comparative benchmark and KWS/service core. Signing secrets reported by owner but untested. No physical acceptance.
+- First CI baseline green; current work: foreground lifecycle safety, bounded audio primitives, model provenance, and subsequent KWS/service work. Signing secrets reported by owner but untested. No physical acceptance.
 - At each handoff append dated entries below and replace the current status above; retain historical evidence in linked docs if file grows. Treat this as a compact resume point, not an exhaustive private chat transcript.
 
 ## Handover log

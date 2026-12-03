@@ -4,6 +4,9 @@ import java.util.Locale
 
 sealed interface NativeCommand {
     val label: String
+    data class Communication(val channel: CommunicationChannel) : NativeCommand {
+        override val label = "Choose recipient · ${channel.label}"
+    }
     data class Launch(val app: String) : NativeCommand { override val label = "Open $app" }
     data class OpenSettings(val destination: SettingsPage) : NativeCommand {
         override val label = "Open ${destination.label}"
@@ -35,6 +38,10 @@ internal object NativeCommandParser {
         if (raw.length > 120) return null
         val text = raw.lowercase(Locale.ROOT).trim().trimEnd('.', '!', '?').replace(Regex("\\s+"), " ")
         when (text) {
+            "prepare a call" -> return NativeCommand.Communication(CommunicationChannel.DIAL)
+            "prepare a text" -> return NativeCommand.Communication(CommunicationChannel.SMS)
+            "prepare a whatsapp message" -> return NativeCommand.Communication(CommunicationChannel.WHATSAPP)
+            "prepare a whatsapp video call" -> return NativeCommand.Communication(CommunicationChannel.WHATSAPP_VIDEO)
             "settings", "open settings" -> return NativeCommand.OpenSettings(SettingsPage.MAIN)
             "open battery settings" -> return NativeCommand.OpenSettings(SettingsPage.BATTERY)
             "open wifi settings", "open wi-fi settings" -> return NativeCommand.OpenSettings(SettingsPage.WIFI)

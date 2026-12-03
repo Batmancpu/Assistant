@@ -66,6 +66,9 @@ class MainActivity : Activity() {
     private lateinit var modelButton: Button
     private lateinit var confirmationButton: Button
     private val confirmation = ManualCommandConfirmation()
+    private val communications by lazy {
+        CommunicationFlow(this, { canUseFriday() && power.enabled && !thermallyLimited }) { status.text = it }
+    }
     private val controls by lazy { NativeControls(this) }
     private lateinit var cameraActivation: ManualActivationView
     private val power by lazy { FridayPower(this) }
@@ -242,12 +245,32 @@ class MainActivity : Activity() {
                 val command = confirmation.consume(SystemClock.elapsedRealtime(), canUseFriday() && power.enabled && !thermallyLimited, gate::current)
                 hideConfirmation()
                 if (command != null) {
-                    status.text = controls.request(command)
-                    Toast.makeText(this@MainActivity, status.text, Toast.LENGTH_SHORT).show()
+                    if (command is NativeCommand.Communication) {
+                        communications.pick(command.channel)
+                    } else {
+                        status.text = controls.request(command)
+                        Toast.makeText(this@MainActivity, status.text, Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
         }
         layout.addView(confirmationButton)
+        layout.addView(Button(this).apply {
+            text = "Prepare call or message"
+            setOnClickListener {
+                if (!canUseFriday() || !power.enabled || thermallyLimited || workerActive) return@setOnClickListener
+                hideConfirmation()
+                val channels = CommunicationChannel.entries
+                val chooser = android.app.AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Choose handoff")
+                    .setItems(channels.map { it.label }.toTypedArray()) { _, index -> communications.pick(channels[index]) }
+                    .setNegativeButton("Cancel", null)
+                    .create()
+                noticeDialog = chooser
+                chooser.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                chooser.show()
+            }
+        })
         layout.addView(Button(this).apply {
             text = "Copy diagnostic report"
             setOnClickListener {
@@ -340,6 +363,10 @@ class MainActivity : Activity() {
     @Deprecated("Platform Activity callback")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == CommunicationFlow.REQUEST_CONTACT) {
+            communications.receive(resultCode, data)
+            return
+        }
         if (resultCode != RESULT_OK) return
         val selected = data?.data?.takeIf { it.scheme == "content" }
         when (requestCode) {
@@ -457,6 +484,7 @@ class MainActivity : Activity() {
                 if (access.finish(attempt, safe)) {
                     promptCancellation = null
                     renderAccess()
+                    communications.onUnlocked()
                 }
             }
 
@@ -470,6 +498,7 @@ class MainActivity : Activity() {
     }
 
     private fun suspendCapture(message: String) {
+        communications.clear()
         hideConfirmation()
         enrollment = null
         gate.disable(StopReason.LIFECYCLE)
@@ -504,6 +533,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        communications.pause()
         hideConfirmation()
         visible = false
         access.lock()
@@ -524,6 +554,7 @@ class MainActivity : Activity() {
     private fun callMode(manager: AudioManager) = manager.mode == AudioManager.MODE_IN_CALL || manager.mode == AudioManager.MODE_IN_COMMUNICATION || manager.mode == AudioManager.MODE_RINGTONE
     private fun start(wakeTest: Boolean = false, drill: WakeEnrollment? = null, practice: Drill? = null) {
         if (!canUseFriday() || !power.enabled || thermallyLimited || workerActive || !permitted()) return
+        communications.clear()
         hideConfirmation()
         val model = vault.installed() ?: return
         val wakeModel = if (wakeTest) wakeVault.installed() ?: return else null

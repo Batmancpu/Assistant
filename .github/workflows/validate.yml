@@ -1,4 +1,4 @@
-name: Validate and release Assistant
+name: Validate and release Friday
 on:
   push:
     branches: [main]
@@ -43,12 +43,8 @@ jobs:
         run: bash scripts/prepare-release-notices.sh
       - name: Test and compile
         run: gradle --no-daemon :app:testDebugUnitTest :app:assembleRelease
-      - name: Verify no network permission or additional ABI
-        run: |
-          apk=app/build/outputs/apk/release/app-release-unsigned.apk
-          aapt="$ANDROID_HOME/build-tools/35.0.0/aapt"
-          if "$aapt" dump permissions "$apk" | grep -E 'android.permission.(INTERNET|ACCESS_NETWORK_STATE)'; then exit 1; fi
-          python3 scripts/verify-apk.py "$apk"
+      - name: Check package, permissions, components, native libraries and notices
+        run: bash scripts/check-release-apk.sh app/build/outputs/apk/release/app-release-unsigned.apk
       - name: Sign release with permanent certificate
         if: github.ref == 'refs/heads/main'
         env:
@@ -72,33 +68,26 @@ jobs:
           if ! "$tools/apksigner" sign --ks "$tmp/keystore" --ks-type PKCS12 --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$tmp/assistant.apk" "$apk" > "$tmp/sign.log" 2>&1; then
             echo "::error::Existing keystore signing failed; verify format, alias and passwords"; exit 1
           fi
-          "$tools/apksigner" verify --verbose --print-certs "$tmp/assistant.apk" > "$tmp/verify.log" 2>&1
-          test "$(grep -c '^Signer #[0-9]* certificate SHA-256 digest:' "$tmp/verify.log")" -eq 1
-          grep -Fx 'Signer #1 certificate SHA-256 digest: 67c53c0e72d091de77440126a1ffcc6e6759f8c8c80ea8754bfe2be283cec70c' "$tmp/verify.log"
-          "$tools/aapt" dump badging "$tmp/assistant.apk" | grep "^package: name='com.mangoloads.assistant' versionCode='1' versionName='0.0.1'"
+          source scripts/release-env.sh
           out="$PWD/build/release"
-          cp "$tmp/assistant.apk" "$out/Assistant-0.0.1-arm64.apk"
-          python3 scripts/verify-apk.py "$out/Assistant-0.0.1-arm64.apk"
+          cp "$tmp/assistant.apk" "$out/$APK_NAME"
+          bash scripts/check-release-apk.sh "$out/$APK_NAME" signed
           (
             cd "$out"
-            sha256sum Assistant-0.0.1-arm64.apk eigen-5.0.1.tar.gz > SHA256SUMS.txt
+            sha256sum "$APK_NAME" eigen-5.0.1.tar.gz > SHA256SUMS.txt
           )
-          printf 'Source: %s\nWorkflow: %s\nPackage: com.mangoloads.assistant\nVersion: 0.0.1 (1)\nSigner SHA-256: 67c53c0e72d091de77440126a1ffcc6e6759f8c8c80ea8754bfe2be283cec70c\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" > "$out/BUILD-PROVENANCE.txt"
+          printf 'Source: %s\nWorkflow: %s\nPackage: %s\nVersion: %s (%s)\nSigner SHA-256: %s\n' \
+            "$GITHUB_SHA" "$GITHUB_RUN_ID" "$PACKAGE_ID" "$VERSION_NAME" "$VERSION_CODE" "$SIGNER_SHA256" > "$out/BUILD-PROVENANCE.txt"
           cat "$out/SHA256SUMS.txt"
-          cat > "$out/RELEASE-NOTES.md" <<EOF
-          Batch 1: foreground offline English speech benchmark. Tap Start listening, speak after Ready, inspect command preview and copy content-free diagnostics. No device actions, background listening, or wake word enabled. Physical device acceptance and comparative model benchmarking remain pending.
-
-          Source commit: $GITHUB_SHA. Tested in Actions run $GITHUB_RUN_ID. ARM64 Android 15 only, application ID com.mangoloads.assistant, versionCode 1. Signed with the pinned permanent certificate. Install through Obtainium using the repository URL.
-
-          Third-party notices are included in the APK at assets/licenses/NOTICE.md and accompanying files. Eigen 5.0.1 covered source is available free under MPL-2.0 and accompanying licenses in eigen-5.0.1.tar.gz on this release, also at https://gitlab.com/libeigen/eigen/-/tree/5.0.1. Retain source availability while distributing the APK. SHA256SUMS.txt verifies the APK and source archive.
-          EOF
+          cp docs/RELEASE_NOTES.md "$out/RELEASE-NOTES.md"
+          printf '\nSource commit %s. Actions run %s. ARM64 Android 15.\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" >> "$out/RELEASE-NOTES.md"
       - name: Stage verified public release files
         if: github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v4
         with:
-          name: verified-b1-release
+          name: verified-release
           path: |
-            build/release/Assistant-0.0.1-arm64.apk
+            build/release/Friday-*-arm64.apk
             build/release/eigen-5.0.1.tar.gz
             build/release/SHA256SUMS.txt
             build/release/BUILD-PROVENANCE.txt
@@ -124,9 +113,9 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: verified-b1-release
+          name: verified-release
           path: build/release
       - name: Publish normal release and verify downloaded assets
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash scripts/publish-b1.sh
+        run: bash scripts/publish-release.sh

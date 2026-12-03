@@ -1,4 +1,4 @@
-package com.mangoloads.assistant
+package com.mangoloads.siri
 
 import java.util.Locale
 

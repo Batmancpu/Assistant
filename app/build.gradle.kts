@@ -1,13 +1,19 @@
+import java.util.Properties
+
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
+val release = Properties().apply {
+    rootProject.file("release.properties").inputStream().use { load(it) }
+}
+
 android {
-    namespace = "com.mangoloads.assistant"
+    namespace = "com.mangoloads.siri"
     compileSdk = 35
     defaultConfig {
-        applicationId = "com.mangoloads.assistant"
+        applicationId = release.getProperty("PACKAGE_ID")
         minSdk = 35
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.0.1"
+        versionCode = release.getProperty("VERSION_CODE").toInt()
+        versionName = release.getProperty("VERSION_NAME")
         ndk { abiFilters += "arm64-v8a" }
     }
     compileOptions {

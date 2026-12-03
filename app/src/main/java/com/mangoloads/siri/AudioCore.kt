@@ -1,11 +1,11 @@
-package com.mangoloads.assistant
+package com.mangoloads.siri
 
 /** Process-local safety boundary; no Android dependencies or execution authority. */
 enum class AudioState { DISABLED, WAITING, LISTENING, ACTIVATED, CAPTURING, FINALIZING, SUSPENDED, ERROR }
 enum class StopReason { NONE, USER_DISABLED, CANCELLED, PERMISSION, MIC_BUSY, TIMEOUT, NO_MATCH, ENGINE_FAILURE, LIFECYCLE }
 enum class PreviewCommand { OPEN_WHATSAPP, OPEN_FILES, OPEN_SETTINGS, MEDIA_PAUSE, MEDIA_PLAY, MEDIA_NEXT, MEDIA_PREVIOUS, TORCH_ON, TORCH_OFF }
 enum class RecognitionEvidence { UNVERIFIED_ENDPOINT }
-data class SessionToken internal constructor(val generation: Long)
+class SessionToken internal constructor(val generation: Long)
 data class AudioSnapshot(val state: AudioState, val generation: Long, val reason: StopReason, val accepted: Long, val rejected: Long)
 /** Deliberately NOT an execution token. An uncalibrated ASR endpoint cannot authorize an action. */
 data class RecognitionPreview(val session: SessionToken, val command: PreviewCommand, val evidence: RecognitionEvidence)
@@ -24,6 +24,7 @@ object WakeConfig { const val TEST_PHRASE = "amber orbit" }
 
 class AudioGate {
     private var generation = 0L
+    private var activeToken: SessionToken? = null
     private var state = AudioState.DISABLED
     private var reason = StopReason.NONE
     private var accepted = 0L
@@ -45,9 +46,9 @@ class AudioGate {
         if ((state != AudioState.WAITING && state != AudioState.LISTENING) || reason != StopReason.NONE) return null
         generation++
         state = AudioState.ACTIVATED
-        return SessionToken(generation)
+        return SessionToken(generation).also { activeToken = it }
     }
-    @Synchronized fun current(token: SessionToken) = token.generation == generation && state != AudioState.DISABLED && state != AudioState.SUSPENDED && state != AudioState.ERROR
+    @Synchronized fun current(token: SessionToken) = token === activeToken && token.generation == generation && state != AudioState.DISABLED && state != AudioState.SUSPENDED && state != AudioState.ERROR
     @Synchronized fun capturing(token: SessionToken): Boolean {
         if (!current(token) || state != AudioState.ACTIVATED) return false
         state = AudioState.CAPTURING

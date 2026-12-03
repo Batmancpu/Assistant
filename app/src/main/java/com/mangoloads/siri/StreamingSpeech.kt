@@ -1,4 +1,4 @@
-package com.mangoloads.assistant
+package com.mangoloads.siri
 
 import android.content.res.AssetManager
 import com.k2fsa.sherpa.onnx.*

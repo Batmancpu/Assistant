@@ -1,7 +1,15 @@
-package com.mangoloads.assistant
+package com.mangoloads.siri
 
 import android.Manifest
 import android.app.Activity
+import android.app.KeyguardManager
+import android.content.Intent
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
+import android.net.Uri
+import android.os.CancellationSignal
+import android.view.View
+import android.view.WindowManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.pm.PackageManager
@@ -22,6 +30,12 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var button: Button
     private val gate = AudioGate()
+    private val access = AppAccess()
+    private var promptCancellation: CancellationSignal? = null
+    private lateinit var locked: LinearLayout
+    private lateinit var lockStatus: TextView
+    private lateinit var content: LinearLayout
+    private lateinit var about: LinearLayout
     private var visible = false // Main thread only.
     private var workerActive = false
     private var token: SessionToken? = null
@@ -29,17 +43,28 @@ class MainActivity : Activity() {
     private fun permitted() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        val layout = LinearLayout(this).apply {
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        val pages = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun page() = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             val pad = (24 * resources.displayMetrics.density).toInt()
             setPadding(pad, pad * 2, pad, pad)
         }
-        layout.addView(TextView(this).apply { text = "Assistant · audio benchmark"; textSize = 24f })
+        locked = page()
+        locked.addView(TextView(this).apply { text = "Friday"; textSize = 24f })
+        lockStatus = TextView(this).apply { text = "Unlock Friday to use the offline benchmark." }
+        locked.addView(lockStatus)
+        locked.addView(Button(this).apply { text = "Unlock Friday"; setOnClickListener { unlock() } })
+        content = page()
+        about = page()
+        val layout = content
+        layout.addView(TextView(this).apply { text = "Friday · audio benchmark"; textSize = 24f })
         layout.addView(TextView(this).apply {
             text = "English only. Tap to test, then speak after Ready. No device actions. Audio and transcript are not saved."
             textSize = 16f
         })
         button = Button(this).apply { text = "Start listening"; setOnClickListener {
+            if (!canUseFriday()) return@setOnClickListener
             if (workerActive) {
                 token?.let { gate.cancel(it) }; status.text = "Cancelling"; isEnabled = false
             } else if (!permitted()) {
@@ -52,28 +77,147 @@ class MainActivity : Activity() {
         layout.addView(Button(this).apply {
             text = "Copy diagnostic report"
             setOnClickListener {
+                if (!canUseFriday()) return@setOnClickListener
                 val s = gate.snapshot()
                 getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(
-                    "Assistant diagnostics", "Engine: sherpa-onnx 2.0.3 / Zipformer 20M INT8\n" +
+                    "Friday diagnostics", "Friday $buildVersion\nMicrophone permission: ${permitted()}\n" + "Engine: sherpa-onnx 2.0.3 / Zipformer 20M INT8\n" +
                     "State: ${s.state}; reason: ${s.reason}; generation: ${s.generation}\n" +
                     "Accepted previews: ${s.accepted}; rejected: ${s.rejected}\n" + report))
             }
         })
-        setContentView(layout)
+        layout.addView(Button(this).apply {
+            text = "About Friday"
+            setOnClickListener {
+                if (canUseFriday()) {
+                    gate.disable(StopReason.LIFECYCLE)
+                    content.visibility = View.GONE
+                    about.visibility = View.VISIBLE
+                }
+            }
+        })
+        about.addView(TextView(this).apply { text = "About Friday"; textSize = 24f })
+        about.addView(TextView(this).apply {
+            text = "Version $buildVersion\nDeveloper Mangaloads\nOffline, with no telemetry.\n" +
+                "Speech model: English streaming Zipformer 20M INT8 (sherpa-onnx 2.0.3).\n" +
+                "Developer website pending."
+        })
+        about.addView(Button(this).apply {
+            text = "Open project in browser"
+            setOnClickListener {
+                if (canUseFriday()) {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Batmancpu/Assistant")))
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        Toast.makeText(this@MainActivity, "No browser available", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        })
+        about.addView(Button(this).apply {
+            text = "Source and license notices"
+            setOnClickListener {
+                if (canUseFriday()) {
+                    val notice = assets.open("licenses/NOTICE.md").bufferedReader().use { it.readText() }
+                    val dialog = android.app.AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Source and license notices").setMessage(notice)
+                        .setPositiveButton("Close", null).create()
+                    noticeDialog = dialog
+                    dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    dialog.show()
+                }
+            }
+        })
+        about.addView(Button(this).apply {
+            text = "Back to benchmark"
+            setOnClickListener { if (canUseFriday()) renderAccess() }
+        })
+        pages.addView(locked)
+        pages.addView(content)
+        pages.addView(about)
+        setContentView(ScrollView(this).apply { addView(pages) })
+        renderAccess()
     }
-    override fun onStart() { super.onStart(); visible = true; gate.enable(permitted()) }
-    override fun onStop() {
+
+    private var noticeDialog: android.app.AlertDialog? = null
+
+    private val buildVersion: String
+        get() = packageManager.getPackageInfo(packageName, 0).let { "${it.versionName} (${it.longVersionCode})" }
+
+    private fun renderAccess() {
+        locked.visibility = if (access.unlocked) View.GONE else View.VISIBLE
+        content.visibility = if (access.unlocked) View.VISIBLE else View.GONE
+        about.visibility = View.GONE
+    }
+
+    private fun canUseFriday() = visible && access.unlocked &&
+        getSystemService(KeyguardManager::class.java)?.isDeviceLocked == false
+
+    private fun unlock() {
+        if (!visible || getSystemService(KeyguardManager::class.java)?.isDeviceLocked != false) return
+        val manager = getSystemService(BiometricManager::class.java)
+        when (manager?.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)) {
+            BiometricManager.BIOMETRIC_SUCCESS -> Unit
+            BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED -> {
+                lockStatus.text = "Enroll a strong biometric in Android Settings to unlock Friday."
+                return
+            }
+            else -> {
+                lockStatus.text = "Strong biometrics are unavailable. Check Android Settings and try again."
+                return
+            }
+        }
+        val attempt = access.begin() ?: return
+        val cancellation = CancellationSignal()
+        promptCancellation = cancellation
+        val prompt = BiometricPrompt.Builder(this)
+            .setTitle("Unlock Friday")
+            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+            .setNegativeButton("Cancel", mainExecutor) { _, _ ->
+                if (access.finish(attempt, false)) lockStatus.text = "Unlock cancelled."
+            }
+            .build()
+        prompt.authenticate(cancellation, mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                val safe = visible && getSystemService(KeyguardManager::class.java)?.isDeviceLocked == false
+                if (access.finish(attempt, safe)) {
+                    promptCancellation = null
+                    renderAccess()
+                }
+            }
+
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                if (access.finish(attempt, false)) {
+                    promptCancellation = null
+                    lockStatus.text = errString
+                }
+            }
+        })
+    }
+
+    override fun onResume() {
+        super.onResume()
+        visible = true
+    }
+
+    override fun onPause() {
         visible = false
+        access.lock()
+        promptCancellation?.cancel()
+        promptCancellation = null
+        noticeDialog?.dismiss()
+        noticeDialog = null
         gate.disable(StopReason.LIFECYCLE)
         status.text = "Idle"
-        super.onStop()
+        lockStatus.text = "Unlock Friday to use the offline benchmark."
+        renderAccess()
+        super.onPause()
     }
     private fun update(t: SessionToken, message: String) = runOnUiThread {
-        if (visible && gate.current(t)) status.text = message
+        if (canUseFriday() && gate.current(t)) status.text = message
     }
     private fun callMode(manager: AudioManager) = manager.mode == AudioManager.MODE_IN_CALL || manager.mode == AudioManager.MODE_IN_COMMUNICATION || manager.mode == AudioManager.MODE_RINGTONE
     private fun start() {
-        if (!visible || workerActive || !permitted()) return
+        if (!canUseFriday() || workerActive || !permitted()) return
         val manager = getSystemService(AudioManager::class.java) ?: run { status.text = "Audio manager unavailable"; return }
         gate.enable(true)
         val t = gate.activate() ?: return
@@ -186,7 +330,7 @@ class MainActivity : Activity() {
                             button.text = "Start listening"; button.isEnabled = true
                             report = metrics
                             val s = gate.snapshot()
-                            if (visible) status.text = when {
+                            if (canUseFriday()) status.text = when {
                                 gate.current(t) -> (preview?.let { "Preview: " + it.command.name + "\n" } ?: "") + metrics
                                 s.state == AudioState.ERROR || s.state == AudioState.SUSPENDED -> "Stopped: ${s.reason}"
                                 else -> "Stopped — no action executed"
@@ -195,6 +339,6 @@ class MainActivity : Activity() {
                     }
                 }
             }
-        }, "assistant-asr").start()
+        }, "friday-asr").start()
     }
 }

@@ -1,8 +1,18 @@
-package com.mangoloads.assistant
+package com.mangoloads.siri
 import org.junit.Assert.*
 import org.junit.Test
 
 class AudioCoreTest {
+    @Test fun anEqualGenerationFromAnotherGateCannotAuthorizeCapture() {
+        val first = AudioGate().apply { enable(true) }
+        val second = AudioGate().apply { enable(true) }
+        val own = first.activate()!!
+        val foreign = second.activate()!!
+        assertEquals(own.generation, foreign.generation)
+        assertFalse(first.capturing(foreign))
+        assertTrue(first.capturing(own))
+    }
+
     @Test fun disabledAndPermissionFailClosed() {
         val g = AudioGate()
         assertNull(g.activate())

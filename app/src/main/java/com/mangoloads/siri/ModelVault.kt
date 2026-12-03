@@ -1,0 +1,81 @@
+package com.mangoloads.siri
+
+import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.security.MessageDigest
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+
+private const val MAX_PACK_BYTES = 64L * 1024 * 1024
+private const val MIN_IMPORT_SPACE = 2 * MAX_PACK_BYTES
+
+/** Files are installed as an immutable, versioned set under app-private storage. */
+internal class ModelVault(
+    private val root: File,
+    private val revision: String,
+    private val manifest: ByteArray,
+    private val hashes: Map<String, String>
+) {
+    fun installed(): File? = File(root, revision).takeIf { directory ->
+        directory.isDirectory && hashes.keys.all { File(directory, it).isFile }
+    }
+
+    private companion object { val importLock = Any() }
+
+    fun install(input: InputStream, smokeTest: (File) -> Unit): File = synchronized(importLock) {
+        installed()?.let { return it }
+        check(root.isDirectory || root.mkdirs())
+        check(root.usableSpace >= MIN_IMPORT_SPACE) { "Insufficient model storage" }
+        // One app process owns imports. Clean leftovers from interrupted installations.
+        File(root, ".incoming").deleteRecursively()
+        val staging = File(root, ".incoming")
+        check(staging.mkdir())
+        val zip = File(staging, "pack.zip")
+        val payload = File(staging, "payload")
+        try {
+            check(payload.mkdir())
+            copyBounded(input, zip, MAX_PACK_BYTES)
+            ZipFile(zip).use { archive ->
+                val required = hashes.keys + "model.properties"
+                val entries = archive.entries().toList()
+                require(entries.size == required.size && entries.map { it.name }.toSet() == required)
+                require(entries.all { !it.isDirectory && it.method == ZipEntry.STORED && it.size in 1..MAX_PACK_BYTES })
+                val metadata = archive.getEntry("model.properties")
+                require(metadata.size == manifest.size.toLong())
+                archive.getInputStream(metadata).use { require(it.readNBytes(manifest.size + 1).contentEquals(manifest)) }
+                for ((name, expected) in hashes) {
+                    val entry = archive.getEntry(name)
+                    archive.getInputStream(entry).use { source ->
+                        require(copyBounded(source, File(payload, name), entry.size) == expected) { "Invalid model hash" }
+                    }
+                }
+            }
+            smokeTest(payload)
+            val destination = File(root, revision)
+            if (destination.exists()) check(destination.deleteRecursively())
+            check(payload.renameTo(destination)) { "Could not commit model files" }
+            return destination
+        } finally {
+            staging.deleteRecursively()
+        }
+    }
+
+    private fun copyBounded(source: InputStream, destination: File, limit: Long): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        FileOutputStream(destination).use { output ->
+            val buffer = ByteArray(64 * 1024)
+            var count = 0L
+            while (true) {
+                val read = source.read(buffer)
+                if (read < 0) break
+                count += read
+                require(count <= limit) { "Model archive exceeds size limit" }
+                output.write(buffer, 0, read)
+                digest.update(buffer, 0, read)
+            }
+            output.fd.sync()
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+}

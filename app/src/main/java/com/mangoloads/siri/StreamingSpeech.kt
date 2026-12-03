@@ -1,14 +1,14 @@
 package com.mangoloads.siri
 
-import android.content.res.AssetManager
+import java.io.File
 import com.k2fsa.sherpa.onnx.*
 
 /** Single-owner native resources. All calls on the capture worker. */
-class StreamingSpeech(assets: AssetManager) : StreamingAsr {
-    private val recognizer = OnlineRecognizer(assets, OnlineRecognizerConfig(
+class StreamingSpeech(model: File) : StreamingAsr {
+    private val recognizer = OnlineRecognizer(null, OnlineRecognizerConfig(
         modelConfig = OnlineModelConfig(
-            transducer = OnlineTransducerModelConfig("asr/encoder.onnx", "asr/decoder.onnx", "asr/joiner.onnx"),
-            tokens = "asr/tokens.txt", numThreads = 2, provider = "cpu", modelType = "zipformer"
+            transducer = OnlineTransducerModelConfig(File(model, "encoder.onnx").path, File(model, "decoder.onnx").path, File(model, "joiner.onnx").path),
+            tokens = File(model, "tokens.txt").path, numThreads = 2, provider = "cpu", modelType = "zipformer"
         ),
         endpointConfig = EndpointConfig(
             rule1 = EndpointRule(false, 3.0f, 0.0f),

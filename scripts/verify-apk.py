@@ -18,9 +18,11 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     assert libs and all(n.startswith("lib/arm64-v8a/") for n in libs), libs
     assert "lib/arm64-v8a/libsherpa-onnx-jni.so" in libs
     assert hashlib.sha256(z.read("lib/arm64-v8a/libonnxruntime.so")).hexdigest()=="33847ad43bffe204699fd4a27f7f3603452a8cdaf2f9a44983a0bc31ffcf2da1"
-    for name,digest in expected_model.items():
-        assert hashlib.sha256(z.read("assets/asr/"+name)).hexdigest()==digest, name
+    assert not any(n.startswith("assets/asr/") or n.endswith(".onnx") for n in names), "Unexpected model weights"
+    metadata = dict(line.split("=", 1) for line in z.read("assets/model.properties").decode().splitlines())
+    for name, digest in expected_model.items():
+        assert metadata[name] == digest, name
     for name in notices:
         assert len(z.read("assets/licenses/"+name))>0, name
     assert "https://github.com/Batmancpu/Assistant/releases/tag/v0.0.1" in z.read("assets/licenses/NOTICE.md").decode()
-    print("Verified ARM64 native libraries, all four ASR payload hashes and required license assets:",len(notices))
+    print("Verified ARM64 native libraries, thin-mode descriptor and ASR pins and required license assets:",len(notices))

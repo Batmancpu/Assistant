@@ -22,11 +22,28 @@ import android.os.Bundle
 import android.os.Debug
 import android.os.SystemClock
 import android.widget.*
+import java.util.Properties
+import java.security.MessageDigest
+import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Foreground benchmark only. No transcript persistence, display, or action execution. */
 class MainActivity : Activity() {
     companion object { private val microphoneOwner = AtomicBoolean(false) }
+    private val vault by lazy {
+        val manifest = assets.open("model.properties").use { it.readBytes() }
+        val descriptor = Properties().apply { manifest.inputStream().use { load(it) } }
+        val files = listOf("encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt")
+        val hashes = files.associateWith { descriptor.getProperty(it) }.toMutableMap()
+        for (name in listOf("NOTICE.md", "sherpa-onnx-LICENSE")) {
+            val bytes = assets.open("licenses/$name").use { it.readBytes() }
+            hashes[name] = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        }
+        ModelVault(File(noBackupFilesDir, "models"), descriptor.getProperty("revision"), manifest, hashes)
+    }
+    private var pickedPack: Uri? = null
+    private var importing = false
+    private lateinit var modelButton: Button
     private lateinit var status: TextView
     private lateinit var button: Button
     private val gate = AudioGate()
@@ -72,6 +89,24 @@ class MainActivity : Activity() {
             } else start()
         } }
         layout.addView(button)
+        modelButton = Button(this).apply {
+            setOnClickListener {
+                if (!canUseFriday() || importing || workerActive || vault.installed() != null) return@setOnClickListener
+                val selected = pickedPack
+                if (selected == null) {
+                    val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("*/*")
+                    try {
+                        startActivityForResult(picker, 201)
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        status.text = "Android file picker unavailable"
+                    }
+                } else {
+                    importModel(selected)
+                }
+            }
+        }
+        layout.addView(modelButton)
         status = TextView(this).apply { textSize = 18f; text = "Idle"; isSaveEnabled = false }
         layout.addView(status)
         layout.addView(Button(this).apply {
@@ -80,7 +115,7 @@ class MainActivity : Activity() {
                 if (!canUseFriday()) return@setOnClickListener
                 val s = gate.snapshot()
                 getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(
-                    "Friday diagnostics", "Friday $buildVersion\nMicrophone permission: ${permitted()}\n" + "Engine: sherpa-onnx 2.0.3 / Zipformer 20M INT8\n" +
+                    "Friday diagnostics", "Friday $buildVersion\nModel provisioned: ${vault.installed() != null}\nMicrophone permission: ${permitted()}\n" + "Engine: sherpa-onnx 2.0.3 / Zipformer 20M INT8\n" +
                     "State: ${s.state}; reason: ${s.reason}; generation: ${s.generation}\n" +
                     "Accepted previews: ${s.accepted}; rejected: ${s.rejected}\n" + report))
             }
@@ -147,6 +182,59 @@ class MainActivity : Activity() {
         locked.visibility = if (access.unlocked) View.GONE else View.VISIBLE
         content.visibility = if (access.unlocked) View.VISIBLE else View.GONE
         about.visibility = View.GONE
+        if (access.unlocked) renderModel()
+    }
+
+    @Deprecated("Platform Activity callback")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 201 && resultCode == RESULT_OK) {
+            pickedPack = data?.data?.takeIf { it.scheme == "content" }
+            if (canUseFriday()) renderModel()
+        }
+    }
+
+    private fun renderModel() {
+        val ready = vault.installed() != null
+        modelButton.visibility = if (ready) View.GONE else View.VISIBLE
+        modelButton.isEnabled = !importing
+        modelButton.text = when {
+            importing -> "Checking model pack…"
+            pickedPack != null -> "Install selected model pack"
+            else -> "Choose offline model pack"
+        }
+        if (!workerActive) button.isEnabled = ready && !importing
+    }
+
+    private fun importModel(uri: Uri) {
+        pickedPack = null
+        importing = true
+        renderModel()
+        Thread({
+            val message = try {
+                val input = contentResolver.openInputStream(uri) ?: error("Model file unavailable")
+                input.use {
+                    vault.install(it) { model ->
+                        StreamingSpeech(model).use { engine ->
+                            val silence = FloatArray(320)
+                            repeat(50) { engine.accept(silence) }
+                        }
+                    }
+                }
+                "Model ready"
+            } catch (_: Exception) {
+                "Model pack rejected or unavailable"
+            } catch (_: LinkageError) {
+                "Native model runtime unavailable"
+            }
+            runOnUiThread {
+                importing = false
+                if (!isDestroyed && canUseFriday()) {
+                    status.text = message
+                    renderModel()
+                }
+            }
+        }, "friday-model-import").start()
     }
 
     private fun canUseFriday() = visible && access.unlocked &&
@@ -218,6 +306,7 @@ class MainActivity : Activity() {
     private fun callMode(manager: AudioManager) = manager.mode == AudioManager.MODE_IN_CALL || manager.mode == AudioManager.MODE_IN_COMMUNICATION || manager.mode == AudioManager.MODE_RINGTONE
     private fun start() {
         if (!canUseFriday() || workerActive || !permitted()) return
+        val model = vault.installed() ?: return
         val manager = getSystemService(AudioManager::class.java) ?: run { status.text = "Audio manager unavailable"; return }
         gate.enable(true)
         val t = gate.activate() ?: return
@@ -242,7 +331,7 @@ class MainActivity : Activity() {
             try {
                 if (callMode(manager)) { gate.suspend(StopReason.MIC_BUSY); outcome = "Microphone busy"; return@Thread }
                 val init = SystemClock.elapsedRealtime()
-                val engine = StreamingSpeech(assets)
+                val engine = StreamingSpeech(model)
                 speech = engine
                 initMs = SystemClock.elapsedRealtime() - init
                 if (!gate.current(t) || !permitted()) return@Thread

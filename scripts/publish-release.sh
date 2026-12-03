@@ -30,19 +30,19 @@ else
   rm -rf "$old"
   trap - EXIT
   test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
-  gh release create "$tag" "$apk" "$out/eigen-5.0.1.tar.gz" "$out/SHA256SUMS.txt" "$out/BUILD-PROVENANCE.txt" \
+  gh release create "$tag" "$apk" "$out/$MODEL_PACK" "$out/eigen-5.0.1.tar.gz" "$out/SHA256SUMS.txt" "$out/BUILD-PROVENANCE.txt" \
     --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Friday $TAG" \
     --notes-file "$out/RELEASE-NOTES.md" --latest
 fi
 # Verify the actual remotely published asset bytes and metadata, not just local build output.
 gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > "$out/release.json"
 test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$GITHUB_SHA"
-python3 - "$out/release.json" "$out" "$TAG" "$APK_NAME" <<'PY'
+python3 - "$out/release.json" "$out" "$TAG" "$APK_NAME" "$MODEL_PACK" <<'PY'
 import sys,json,pathlib,hashlib
 r=json.load(open(sys.argv[1])); p=pathlib.Path(sys.argv[2])
-tag, apk_name = sys.argv[3:]
+tag, apk_name, model_pack = sys.argv[3:]
 assert r['tag_name']==tag and not r['draft'] and not r['prerelease'], r['tag_name']
-expected={apk_name,'eigen-5.0.1.tar.gz','SHA256SUMS.txt','BUILD-PROVENANCE.txt'}
+expected={apk_name,model_pack,'eigen-5.0.1.tar.gz','SHA256SUMS.txt','BUILD-PROVENANCE.txt'}
 assets={a['name']:a for a in r['assets']}
 assert set(assets)==expected, list(assets)
 for n,a in assets.items():
@@ -56,7 +56,7 @@ PY
 download="$(mktemp -d)"
 trap 'rm -rf "$download"' EXIT
 gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$download"
-for f in "$APK_NAME" eigen-5.0.1.tar.gz SHA256SUMS.txt BUILD-PROVENANCE.txt; do
+for f in "$APK_NAME" "$MODEL_PACK" eigen-5.0.1.tar.gz SHA256SUMS.txt BUILD-PROVENANCE.txt; do
   cmp "$out/$f" "$download/$f"
 done
 (cd "$download" && sha256sum -c SHA256SUMS.txt)

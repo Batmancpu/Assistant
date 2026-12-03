@@ -41,6 +41,11 @@ jobs:
           PY
       - name: Prepare exact Eigen source and NDK notices
         run: bash scripts/prepare-release-notices.sh
+      - name: Build the verified offline pack
+        run: |
+          set -euo pipefail
+          source scripts/release-env.sh
+          python3 scripts/make-model-pack.py
       - name: Test and compile
         run: gradle --no-daemon :app:testDebugUnitTest :app:assembleRelease
       - name: Check package, permissions, components, native libraries and notices
@@ -74,7 +79,7 @@ jobs:
           bash scripts/check-release-apk.sh "$out/$APK_NAME" signed
           (
             cd "$out"
-            sha256sum "$APK_NAME" eigen-5.0.1.tar.gz > SHA256SUMS.txt
+            sha256sum "$APK_NAME" "$MODEL_PACK" eigen-5.0.1.tar.gz > SHA256SUMS.txt
           )
           printf 'Source: %s\nWorkflow: %s\nPackage: %s\nVersion: %s (%s)\nSigner SHA-256: %s\n' \
             "$GITHUB_SHA" "$GITHUB_RUN_ID" "$PACKAGE_ID" "$VERSION_NAME" "$VERSION_CODE" "$SIGNER_SHA256" > "$out/BUILD-PROVENANCE.txt"
@@ -88,6 +93,7 @@ jobs:
           name: verified-release
           path: |
             build/release/Friday-*-arm64.apk
+            build/release/Friday-ASR-*.zip
             build/release/eigen-5.0.1.tar.gz
             build/release/SHA256SUMS.txt
             build/release/BUILD-PROVENANCE.txt

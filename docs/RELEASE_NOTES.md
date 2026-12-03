@@ -1,5 +1,7 @@
-Friday B2 adds the permanent app identity and strong biometric unlock. The foreground offline speech benchmark still requires an explicit tap to capture and only previews supported commands. Wake detection, background capture and command execution are disabled. Physical Oppo testing is pending.
+Friday B3 separates the offline English speech weights from the APK. The speech benchmark still requires a physical tap, and wake detection and command execution remain disabled.
 
-Friday uses application ID com.mangoloads.siri. Install it once as a new app. The old com.mangoloads.assistant app and its data stay in their separate Android sandbox. If Obtainium tracks the old package, re-add the repository for Friday. This build contains the same pinned ASR weights as B1, so the benchmark runs offline immediately after installation.
+For a fresh install or an upgrade from B2, download Friday-ASR-zipformer-en-20m-v1.zip alongside the APK. Open Friday, unlock, choose the ZIP through Android's file picker, then unlock again if prompted and tap Install selected model pack. This is the same pinned ASR used by B2. Later compatible upgrades can reuse the installed set. Keep the ZIP if you need offline recovery after uninstalling or clearing app data.
 
-Third-party notices are included in the APK. The Eigen 5.0.1 covered source is available under MPL-2.0 and accompanying licenses in eigen-5.0.1.tar.gz on this release. SHA256SUMS.txt covers the APK and source archive.
+Friday uses com.mangoloads.siri. The old com.mangoloads.assistant benchmark is a separate app. Physical Oppo import, recognition and upgrade testing remain pending.
+
+The model pack includes its source attribution and licensing information. The Eigen 5.0.1 covered source is distributed in eigen-5.0.1.tar.gz. SHA256SUMS.txt covers the APK, model pack and source archive.

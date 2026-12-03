@@ -17,3 +17,6 @@ Wake KWS candidate sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01, not pac
 - ORT 1.28.2 MIT license and full ThirdPartyNotices recovered from Intel fork at 33ca9628233dc8f002435e868d4c2e9f82766ca1 (VERSION_NUMBER 1.28.2). Original source notice set and model attribution added to app assets. Exact binary provenance CI pending.
 
 - B1 release uses unchanged pinned model/runtime; upstream Android build and exact ORT binary verified. Eigen source and NDK notices are included by release preparation; final release workflow evidence pending.
+
+## B3 offline distribution
+The B3 release moves the unchanged Zipformer payload into `Friday-ASR-zipformer-en-20m-v1.zip`. Exact model revision, runtime, ABI, sample rate, feature dimensions and per-file SHA-256 are declared by the app's pinned model.properties. Import requires exactly the expected stored ZIP entries, strict size and hash checks, original notices and native smoke-decode before installing the versioned set under app-private no-backup storage. The release records the digest of the archive. The old B2 APK's bundled assets cannot be recovered after it has been replaced; fresh installs and upgrades from B2 use the same explicit local import. No owner recordings or new weights are part of B3.

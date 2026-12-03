@@ -3,12 +3,12 @@ package com.mangoloads.siri
 /** Process-local safety boundary; no Android dependencies or execution authority. */
 enum class AudioState { DISABLED, WAITING, LISTENING, ACTIVATED, CAPTURING, FINALIZING, SUSPENDED, ERROR }
 enum class StopReason { NONE, USER_DISABLED, CANCELLED, PERMISSION, MIC_BUSY, TIMEOUT, NO_MATCH, ENGINE_FAILURE, LIFECYCLE }
-enum class PreviewCommand { OPEN_WHATSAPP, OPEN_FILES, OPEN_SETTINGS, MEDIA_PAUSE, MEDIA_PLAY, MEDIA_NEXT, MEDIA_PREVIOUS, TORCH_ON, TORCH_OFF }
+enum class PreviewCommand { OPEN_WHATSAPP, OPEN_FILES, OPEN_SETTINGS, MEDIA_PAUSE, MEDIA_PLAY, MEDIA_NEXT, MEDIA_PREVIOUS, TORCH_ON, TORCH_OFF, NATIVE_HANDOFF }
 enum class RecognitionEvidence { UNVERIFIED_ENDPOINT }
 class SessionToken internal constructor(val generation: Long)
 data class AudioSnapshot(val state: AudioState, val generation: Long, val reason: StopReason, val accepted: Long, val rejected: Long)
 /** Deliberately NOT an execution token. An uncalibrated ASR endpoint cannot authorize an action. */
-data class RecognitionPreview(val session: SessionToken, val command: PreviewCommand, val evidence: RecognitionEvidence)
+data class RecognitionPreview(val session: SessionToken, val command: PreviewCommand, val evidence: RecognitionEvidence, val instruction: NativeCommand? = null)
 interface StreamingAsr : AutoCloseable {
     fun accept(samples: FloatArray)
     fun endpoint(): Boolean
@@ -61,12 +61,14 @@ class AudioGate {
     }
     @Synchronized fun finish(token: SessionToken, raw: String): RecognitionPreview? {
         if (!current(token) || state != AudioState.FINALIZING) return null
+        val instruction = NativeCommandParser.parse(raw)
         val command = CommandPreview.classify(raw)?.let { PreviewCommand.valueOf(it) }
+            ?: instruction?.let { PreviewCommand.NATIVE_HANDOFF }
         state = AudioState.WAITING
         reason = StopReason.NONE
         if (command == null) { rejected++; return null }
         accepted++
-        return RecognitionPreview(token, command, RecognitionEvidence.UNVERIFIED_ENDPOINT)
+        return RecognitionPreview(token, command, RecognitionEvidence.UNVERIFIED_ENDPOINT, instruction)
     }
     @Synchronized fun cancel(token: SessionToken, why: StopReason = StopReason.CANCELLED): Boolean {
         if (!current(token) || state !in setOf(AudioState.ACTIVATED, AudioState.CAPTURING, AudioState.FINALIZING)) return false

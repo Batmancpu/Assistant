@@ -44,6 +44,9 @@ class MainActivity : Activity() {
     private var pickedPack: Uri? = null
     private var importing = false
     private lateinit var modelButton: Button
+    private lateinit var confirmationButton: Button
+    private val confirmation = ManualCommandConfirmation()
+    private val controls by lazy { NativeControls(this) }
     private lateinit var status: TextView
     private lateinit var button: Button
     private val gate = AudioGate()
@@ -77,7 +80,7 @@ class MainActivity : Activity() {
         val layout = content
         layout.addView(TextView(this).apply { text = "Friday · audio benchmark"; textSize = 24f })
         layout.addView(TextView(this).apply {
-            text = "English only. Tap to test, then speak after Ready. No device actions. Audio and transcript are not saved."
+            text = "English only. Tap to test, then speak after Ready. Review the matched command and tap to request the handoff. Voice alone cannot execute it."
             textSize = 16f
         })
         button = Button(this).apply { text = "Start listening"; setOnClickListener {
@@ -109,6 +112,18 @@ class MainActivity : Activity() {
         layout.addView(modelButton)
         status = TextView(this).apply { textSize = 18f; text = "Idle"; isSaveEnabled = false }
         layout.addView(status)
+        confirmationButton = Button(this).apply {
+            visibility = View.GONE
+            setOnClickListener {
+                val command = confirmation.consume(SystemClock.elapsedRealtime(), canUseFriday(), gate::current)
+                hideConfirmation()
+                if (command != null) {
+                    status.text = controls.request(command)
+                    Toast.makeText(this@MainActivity, status.text, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        layout.addView(confirmationButton)
         layout.addView(Button(this).apply {
             text = "Copy diagnostic report"
             setOnClickListener {
@@ -124,6 +139,7 @@ class MainActivity : Activity() {
             text = "About Friday"
             setOnClickListener {
                 if (canUseFriday()) {
+                    hideConfirmation()
                     gate.disable(StopReason.LIFECYCLE)
                     content.visibility = View.GONE
                     about.visibility = View.VISIBLE
@@ -287,7 +303,13 @@ class MainActivity : Activity() {
         visible = true
     }
 
+    private fun hideConfirmation() {
+        confirmation.cancel()
+        confirmationButton.visibility = View.GONE
+    }
+
     override fun onPause() {
+        hideConfirmation()
         visible = false
         access.lock()
         promptCancellation?.cancel()
@@ -306,6 +328,7 @@ class MainActivity : Activity() {
     private fun callMode(manager: AudioManager) = manager.mode == AudioManager.MODE_IN_CALL || manager.mode == AudioManager.MODE_IN_COMMUNICATION || manager.mode == AudioManager.MODE_RINGTONE
     private fun start() {
         if (!canUseFriday() || workerActive || !permitted()) return
+        hideConfirmation()
         val model = vault.installed() ?: return
         val manager = getSystemService(AudioManager::class.java) ?: run { status.text = "Audio manager unavailable"; return }
         gate.enable(true)
@@ -384,7 +407,7 @@ class MainActivity : Activity() {
                         rec.release(); mic = null
                         if (gate.current(t)) {
                             preview = gate.finish(t, engine.text())
-                            outcome = if (preview == null) "No supported preview" else "Supported preview (not executable)"
+                            outcome = if (preview == null) "No supported preview" else "Supported recognition preview"
                         }
                         break
                     }
@@ -420,7 +443,17 @@ class MainActivity : Activity() {
                             report = metrics
                             val s = gate.snapshot()
                             if (canUseFriday()) status.text = when {
-                                gate.current(t) -> (preview?.let { "Preview: " + it.command.name + "\n" } ?: "") + metrics
+                                gate.current(t) -> {
+                                    val result = preview
+                                    val instruction = result?.instruction
+                                    if (result != null && instruction != null) {
+                                        confirmation.offer(result, SystemClock.elapsedRealtime())
+                                        confirmationButton.text = instruction.label
+                                        confirmationButton.visibility = View.VISIBLE
+                                        confirmationButton.postDelayed({ if (gate.current(t)) hideConfirmation() }, 20_000)
+                                    }
+                                    (result?.let { "Preview: " + (instruction?.label ?: it.command.name) + "\n" } ?: "") + metrics
+                                }
                                 s.state == AudioState.ERROR || s.state == AudioState.SUSPENDED -> "Stopped: ${s.reason}"
                                 else -> "Stopped — no action executed"
                             }

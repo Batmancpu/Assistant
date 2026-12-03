@@ -1,0 +1,62 @@
+package com.mangoloads.siri
+
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.provider.AlarmClock
+import android.provider.Settings
+import android.telecom.TelecomManager
+import java.util.Locale
+
+internal class NativeControls(private val activity: Activity) {
+    fun request(command: NativeCommand): String {
+        val target = when (command) {
+            is NativeCommand.Launch -> resolveLauncher(command.app)
+            is NativeCommand.OpenSettings -> Intent(when (command.destination) {
+                SettingsPage.MAIN -> Settings.ACTION_SETTINGS
+                SettingsPage.BATTERY -> Settings.ACTION_BATTERY_SAVER_SETTINGS
+                SettingsPage.WIFI -> Settings.ACTION_WIFI_SETTINGS
+                SettingsPage.BLUETOOTH -> Settings.ACTION_BLUETOOTH_SETTINGS
+            })
+            is NativeCommand.Timer -> Intent(AlarmClock.ACTION_SET_TIMER)
+                .putExtra(AlarmClock.EXTRA_LENGTH, command.seconds)
+                .putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+            is NativeCommand.Alarm -> Intent(AlarmClock.ACTION_SET_ALARM)
+                .putExtra(AlarmClock.EXTRA_HOUR, command.hour)
+                .putExtra(AlarmClock.EXTRA_MINUTES, command.minute)
+                .putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+        } ?: return "App unavailable or ambiguous"
+        return try {
+            activity.startActivity(target)
+            "Handoff requested"
+        } catch (_: ActivityNotFoundException) {
+            "No installed app supports this handoff"
+        } catch (_: SecurityException) {
+            "Android denied this handoff"
+        }
+    }
+
+    private fun resolveLauncher(name: String): Intent? {
+        val pm = activity.packageManager
+        val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val allowedPackages = when (name) {
+            "whatsapp" -> setOf("com.whatsapp")
+            "files" -> setOf("com.android.documentsui", "com.google.android.documentsui")
+            "phone" -> setOfNotNull(activity.getSystemService(TelecomManager::class.java)?.defaultDialerPackage)
+            else -> null
+        }
+        val candidates = pm.queryIntentActivities(query, PackageManager.ResolveInfoFlags.of(0))
+            .filter { entry ->
+                val info = entry.activityInfo
+                info.exported && info.enabled && if (allowedPackages != null) {
+                    info.packageName in allowedPackages
+                } else {
+                    entry.loadLabel(pm).toString().trim().lowercase(Locale.ROOT) == name
+                }
+            }.map { ComponentName(it.activityInfo.packageName, it.activityInfo.name) }.distinct()
+        val selected = candidates.singleOrNull() ?: return null
+        return query.setComponent(selected)
+    }
+}

@@ -4,6 +4,8 @@ cd "$(dirname "$0")/.."
 source scripts/release-env.sh
 out="$PWD/build/release"
 apk="$out/$APK_NAME"
+files=("$APK_NAME" eigen-5.0.1.tar.gz SHA256SUMS.txt BUILD-PROVENANCE.txt)
+if [[ -n "$MODEL_PACK" ]]; then files+=("$MODEL_PACK"); fi
 tag="$TAG"
 bash scripts/check-release-apk.sh "$apk" signed
 (cd "$out" && sha256sum -c SHA256SUMS.txt)
@@ -30,7 +32,9 @@ else
   rm -rf "$old"
   trap - EXIT
   test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
-  gh release create "$tag" "$apk" "$out/$MODEL_PACK" "$out/eigen-5.0.1.tar.gz" "$out/SHA256SUMS.txt" "$out/BUILD-PROVENANCE.txt" \
+  paths=()
+  for file in "${files[@]}"; do paths+=("$out/$file"); done
+  gh release create "$tag" "${paths[@]}" \
     --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Friday $TAG" \
     --notes-file "$out/RELEASE-NOTES.md" --latest
 fi
@@ -42,7 +46,8 @@ import sys,json,pathlib,hashlib
 r=json.load(open(sys.argv[1])); p=pathlib.Path(sys.argv[2])
 tag, apk_name, model_pack = sys.argv[3:]
 assert r['tag_name']==tag and not r['draft'] and not r['prerelease'], r['tag_name']
-expected={apk_name,model_pack,'eigen-5.0.1.tar.gz','SHA256SUMS.txt','BUILD-PROVENANCE.txt'}
+expected={apk_name,'eigen-5.0.1.tar.gz','SHA256SUMS.txt','BUILD-PROVENANCE.txt'}
+if model_pack: expected.add(model_pack)
 assets={a['name']:a for a in r['assets']}
 assert set(assets)==expected, list(assets)
 for n,a in assets.items():
@@ -56,7 +61,7 @@ PY
 download="$(mktemp -d)"
 trap 'rm -rf "$download"' EXIT
 gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$download"
-for f in "$APK_NAME" "$MODEL_PACK" eigen-5.0.1.tar.gz SHA256SUMS.txt BUILD-PROVENANCE.txt; do
+for f in "${files[@]}"; do
   cmp "$out/$f" "$download/$f"
 done
 (cd "$download" && sha256sum -c SHA256SUMS.txt)

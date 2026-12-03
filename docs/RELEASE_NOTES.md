@@ -1,7 +1,5 @@
-Friday B3 separates the offline English speech weights from the APK. The speech benchmark still requires a physical tap, and wake detection and command execution remain disabled.
+Friday B4 adds manual speech previews for opening apps, Android settings, timers and alarms. Start listening, speak a supported command and review the button before tapping it. The tap requests an Android handoff. Clock or Settings still controls the destination UI. Wake detection and background listening remain disabled.
 
-For a fresh install or an upgrade from B2, download Friday-ASR-zipformer-en-20m-v1.zip alongside the APK. Open Friday, unlock, choose the ZIP through Android's file picker, then unlock again if prompted and tap Install selected model pack. This is the same pinned ASR used by B2. Later compatible upgrades can reuse the installed set. Keep the ZIP if you need offline recovery after uninstalling or clearing app data.
+Existing Friday model installs are reused. For a fresh install, use [the offline B3 model pack](https://github.com/Batmancpu/Assistant/releases/tag/v0.0.3) once through Friday's file picker. This update downloads no unchanged model weights. Obtainium tracks the normal release for com.mangoloads.siri.
 
-Friday uses com.mangoloads.siri. The old com.mangoloads.assistant benchmark is a separate app. Physical Oppo import, recognition and upgrade testing remain pending.
-
-The model pack includes its source attribution and licensing information. The Eigen 5.0.1 covered source is distributed in eigen-5.0.1.tar.gz. SHA256SUMS.txt covers the APK, model pack and source archive.
+Physical Oppo testing is pending. Media control, reminders and hardware settings changes are currently unavailable. The Eigen 5.0.1 covered source is distributed with this release.

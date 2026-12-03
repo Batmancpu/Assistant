@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-mkdir -p app/libs build/model-payload
+source scripts/release-env.sh
+mkdir -p app/libs
 fetch() {
   local url="$1" dest="$2" digest="$3"
   if [ -f "$dest" ] && printf '%s  %s\n' "$digest" "$dest" | sha256sum -c - >/dev/null 2>&1; then return; fi
@@ -10,6 +11,8 @@ fetch() {
   mv "$dest.tmp" "$dest"
 }
 fetch https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-2.0.3.aar app/libs/sherpa-onnx-2.0.3.aar 4c766e2e74c9d33d595338c21fe3b305c73ba45d47e96a235675c33142a2ec50
+[[ -n "$MODEL_PACK" ]] || exit 0
+mkdir -p build/model-payload
 base=https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-20M-2023-02-17/resolve/d42f2d9f7ca24806fb667456a18a9f1b60f70d16
 fetch "$base/encoder-epoch-99-avg-1.int8.onnx" build/model-payload/encoder.onnx 3810755ce7c3ab26b42a8bcf39d191308fa27fb0f53358823ba46141d03b7eb3
 fetch "$base/decoder-epoch-99-avg-1.int8.onnx" build/model-payload/decoder.onnx 21e2a2acd961b3ac72f55be2f10f1a285e1b0b0ba010d7c0b6eab141411b163c

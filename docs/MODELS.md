@@ -11,3 +11,5 @@ Wake KWS candidate sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01, not pac
 - Sherpa open-vocabulary KWS GigaSpeech 3.3M documented at https://k2-fsa.github.io/sherpa/onnx/kws/index.html . License issue https://github.com/k2-fsa/sherpa-onnx/issues/4235 redirects to https://github.com/k2-fsa/sherpa-onnx/issues/3802 ; thread reports archive README Apache-2.0 and contributor update to ModelScope licensing, but verify actual archive and training data obligations before distribution. Not packaged. No hash claimed without artifact inspection.
 - openWakeWord default pretrained models CC BY-NC-SA 4.0, rejected under current contract: https://github.com/dscripka/openWakeWord/blob/main/README.md . Independently permissive custom classifier may be evaluated only after provenance, accuracy, and Android overhead verification.
 - No production model selection or comparative benchmark result. The baseline remains provisional; no duplicate runtime added.
+
+- Moonshine Tiny Streaming is 34M parameters (distinct from legacy 27M Tiny); Small Streaming 123M. Publisher WER is not command accuracy or a device benchmark. Both remain untested challengers.

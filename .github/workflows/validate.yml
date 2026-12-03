@@ -38,6 +38,35 @@ jobs:
               assert libs and all(n.startswith("lib/arm64-v8a/") for n in libs), libs
               assert "assets/asr/encoder.onnx" in names
           PY
+      - name: Verify existing release signing credentials (no publication)
+        if: github.ref == 'refs/heads/main'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          for var in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!var}" ]; then echo "::error::Missing signing credential: $var"; exit 1; fi
+          done
+          if ! printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$tmp/keystore" 2>/dev/null; then
+            echo "::error::Invalid keystore encoding"; exit 1
+          fi
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          if ! "$tools/apksigner" sign --ks "$tmp/keystore" --ks-type PKCS12 --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$tmp/assistant.apk" "$apk" > "$tmp/sign.log" 2>&1; then
+            echo "::error::Existing keystore signing failed; verify format, alias and passwords"; exit 1
+          fi
+          "$tools/apksigner" verify --verbose --print-certs "$tmp/assistant.apk" > "$tmp/verify.log" 2>&1
+          test "$(grep -c '^Signer #[0-9]* certificate SHA-256 digest:' "$tmp/verify.log")" -eq 1
+          grep '^Signer #1 certificate SHA-256 digest:' "$tmp/verify.log"
+          "$tools/aapt" dump badging "$tmp/assistant.apk" | grep "^package: name='com.mangoloads.assistant' versionCode='1' versionName='0.0.1'"
+          echo "Ephemeral signed APK SHA-256: $(sha256sum "$tmp/assistant.apk" | cut -d ' ' -f1)"
+          echo "Signing verified only; no APK uploaded or published. Redistribution gate remains closed."
       - name: Upload unit-test report
         if: always()
         uses: actions/upload-artifact@v4

@@ -9,13 +9,14 @@ import android.widget.TextView
 
 internal enum class CardPhase(val title: String) {
     ACTIVATING("Getting ready"), LISTENING("Listening"), PROCESSING("Checking command"),
-    CONFIRMATION("Review command"), RESULT("Result"), REQUESTED("Handoff requested"), ERROR("Friday")
+    CONFIRMATION("Review command"), SUCCESS("Practice matched"), RESULT("Result"), REQUESTED("Handoff requested"), ERROR("Friday")
 }
 
 /** Native surface inside Friday's window, positioned by the caller's safe insets. */
 internal class FridayCard(context: Context) : LinearLayout(context) {
     private val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
         Configuration.UI_MODE_NIGHT_YES
+    private val orb = FridayOrb(context)
     private val ink = if (night) 0xFFF1F4FF.toInt() else 0xFF152137.toInt()
     private val heading = TextView(context).apply {
         textSize = 20f
@@ -42,7 +43,11 @@ internal class FridayCard(context: Context) : LinearLayout(context) {
             setStroke(border, if (night) 0xFF8497C8.toInt() else 0xFF8196B7.toInt())
         }
         elevation = dp(3).toFloat()
-        addView(heading)
+        addView(LinearLayout(context).apply {
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            addView(orb, LayoutParams(dp(48), dp(48)))
+            addView(heading, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(8) })
+        })
         addView(detail)
     }
 
@@ -51,7 +56,10 @@ internal class FridayCard(context: Context) : LinearLayout(context) {
         detail.text = body
         detail.visibility = if (body.isEmpty()) View.GONE else View.VISIBLE
         visibility = View.VISIBLE
+        orb.present(phase)
     }
+
+    fun listeningLevel(value: Float) { orb.level(value) }
 
     fun addControl(control: View) { addView(control) }
 

@@ -1,3 +1,3 @@
-Friday B10 adds a native interaction card in the app and assistant session. It shows actual listening, checking, review and handoff states. Communication cards show the chosen recipient and draft with working Cancel and Open controls. Clock handoffs show the requested action; Clock remains responsible for the timer or alarm.
+Friday B11 adds an original provisional sphere launcher icon, a monochrome icon and a native glass sphere inside the interaction cards. The sphere uses bounded motion for activation, listening, processing, confirmation and feedback. It remains within Android's safe app area, honors disabled animations and avoids continuous rendering while idle.
 
-The cards stay within Android's app and assistant surfaces. Physical layout, gesture coexistence and accessibility testing on Oppo remain pending. Model packs and permissions are unchanged.
+The artwork is a procedural approximation of the requested visual identity. Physical ColorOS frame pacing, contrast, cutout coexistence and visual acceptance remain pending. Permissions and model packs are unchanged.

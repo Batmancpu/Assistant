@@ -649,8 +649,10 @@ class MainActivity : Activity() {
                     filled += n
                     if (filled != pcm.size) continue
                     if (!gate.current(t)) break
+                    var frameLevel = 0f
                     for (i in pcm.indices) {
                         samples[i] = pcm[i] / 32768f
+                        frameLevel = maxOf(frameLevel, kotlin.math.abs(samples[i]))
                         if (drill != null) {
                             val amplitude = kotlin.math.abs(pcm[i].toInt())
                             peak = maxOf(peak, amplitude)
@@ -659,6 +661,9 @@ class MainActivity : Activity() {
                     }
                     val firstSample = captured
                     captured += pcm.size
+                    if (captured % 1600L == 0L) runOnUiThread {
+                        if (canUseFriday() && gate.current(t)) interactionCard.listeningLevel(frameLevel)
+                    }
                     val start = SystemClock.elapsedRealtimeNanos()
                     val detector = keyword
                     if (detector != null && wakeHistory != null && replay != null) {
@@ -744,7 +749,7 @@ class MainActivity : Activity() {
                                 status.text = try {
                                     practiceVault.record(practice, match)
                                     val summary = if (match) "Practice matched" else "Practice did not match"
-                                    showCard(CardPhase.RESULT, summary, dismiss = true)
+                                    showCard(if (match) CardPhase.SUCCESS else CardPhase.RESULT, if (match) "" else summary, dismiss = true)
                                     summary
                                 } catch (_: Exception) {
                                     "Practice history could not be saved"

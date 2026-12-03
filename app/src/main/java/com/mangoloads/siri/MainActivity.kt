@@ -2,6 +2,9 @@ package com.mangoloads.siri
 
 import android.Manifest
 import android.app.Activity
+import android.app.role.RoleManager
+import android.content.SharedPreferences
+import android.os.PowerManager
 import android.app.KeyguardManager
 import android.content.Intent
 import android.hardware.biometrics.BiometricManager
@@ -65,6 +68,15 @@ class MainActivity : Activity() {
     private val confirmation = ManualCommandConfirmation()
     private val controls by lazy { NativeControls(this) }
     private lateinit var cameraActivation: ManualActivationView
+    private val power by lazy { FridayPower(this) }
+    private var thermallyLimited = false
+    private lateinit var powerButton: Button
+    private val powerListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> powerChanged() }
+    private val thermalListener = PowerManager.OnThermalStatusChangedListener { state ->
+        thermallyLimited = state >= PowerManager.THERMAL_STATUS_SEVERE
+        if (thermallyLimited) suspendCapture("Listening suspended while the device cools")
+        if (canUseFriday()) renderModel()
+    }
     private lateinit var status: TextView
     private lateinit var button: Button
     private val gate = AudioGate()
@@ -111,7 +123,7 @@ class MainActivity : Activity() {
             textSize = 16f
         })
         button = Button(this).apply { text = "Start listening"; setOnClickListener {
-            if (!canUseFriday()) return@setOnClickListener
+            if (!canUseFriday() || !power.enabled || thermallyLimited) return@setOnClickListener
             if (workerActive) {
                 token?.let { gate.cancel(it) }; status.text = "Cancelling"; isEnabled = false
             } else if (!permitted()) {
@@ -121,7 +133,7 @@ class MainActivity : Activity() {
         layout.addView(button)
         modelButton = Button(this).apply {
             setOnClickListener {
-                if (!canUseFriday() || importing || workerActive || vault.installed() != null) return@setOnClickListener
+                if (!canUseFriday() || !power.enabled || thermallyLimited || importing || workerActive || vault.installed() != null) return@setOnClickListener
                 val selected = pickedPack
                 if (selected == null) {
                     choosePack(201)
@@ -156,10 +168,29 @@ class MainActivity : Activity() {
         layout.addView(enrollmentButton)
         status = TextView(this).apply { textSize = 18f; text = "Idle"; isSaveEnabled = false }
         layout.addView(status)
+        powerButton = Button(this).apply {
+            setOnClickListener {
+                if (canUseFriday() && !power.setEnabled(!power.enabled)) status.text = "Could not save Friday state"
+            }
+        }
+        layout.addView(powerButton)
+        layout.addView(Button(this).apply {
+            text = "Set default assistant"
+            setOnClickListener {
+                if (!canUseFriday()) return@setOnClickListener
+                val roles = getSystemService(RoleManager::class.java)
+                when {
+                    roles == null || !roles.isRoleAvailable(RoleManager.ROLE_ASSISTANT) ->
+                        status.text = "Assistant selection unavailable"
+                    roles.isRoleHeld(RoleManager.ROLE_ASSISTANT) -> status.text = "Friday is the selected assistant"
+                    else -> startActivityForResult(roles.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT), 301)
+                }
+            }
+        })
         confirmationButton = Button(this).apply {
             visibility = View.GONE
             setOnClickListener {
-                val command = confirmation.consume(SystemClock.elapsedRealtime(), canUseFriday(), gate::current)
+                val command = confirmation.consume(SystemClock.elapsedRealtime(), canUseFriday() && power.enabled && !thermallyLimited, gate::current)
                 hideConfirmation()
                 if (command != null) {
                     status.text = controls.request(command)
@@ -240,6 +271,8 @@ class MainActivity : Activity() {
         }
         setContentView(scroll)
         scroll.requestApplyInsets()
+        power.listen(powerListener)
+        getSystemService(PowerManager::class.java)?.addThermalStatusListener(mainExecutor, thermalListener)
         renderAccess()
     }
 
@@ -277,26 +310,28 @@ class MainActivity : Activity() {
     }
 
     private fun renderModel() {
+        val enabled = power.enabled && !thermallyLimited
+        powerButton.text = if (power.enabled) "Turn Friday off" else "Allow manual listening"
         val ready = vault.installed() != null
         modelButton.visibility = if (ready) View.GONE else View.VISIBLE
-        modelButton.isEnabled = !importing
+        modelButton.isEnabled = enabled && !importing
         modelButton.text = when {
             importing -> "Checking model pack…"
             pickedPack != null -> "Install selected model pack"
             else -> "Choose offline model pack"
         }
         wakeButton.visibility = if (ready) View.VISIBLE else View.GONE
-        wakeButton.isEnabled = !importing && !workerActive
+        wakeButton.isEnabled = enabled && !importing && !workerActive
         wakeButton.text = when {
             wakeVault.installed() != null -> "Test ${WakeConfig.PHRASE}"
             pickedWakePack != null -> "Install selected wake pack"
             else -> "Choose offline wake pack"
         }
         enrollmentButton.visibility = if (ready && wakeVault.installed() != null) View.VISIBLE else View.GONE
-        enrollmentButton.isEnabled = !workerActive && !importing
+        enrollmentButton.isEnabled = enabled && !workerActive && !importing
         enrollmentButton.text = if (enrollment == null) "Start wake enrollment" else "Stop wake enrollment"
-        cameraActivation.setAvailable(ready && !importing && !workerActive)
-        if (!workerActive) button.isEnabled = ready && !importing
+        cameraActivation.setAvailable(enabled && ready && !importing && !workerActive)
+        if (!workerActive) button.isEnabled = enabled && ready && !importing
     }
 
     private fun importModel(uri: Uri, wake: Boolean = false) {
@@ -311,11 +346,15 @@ class MainActivity : Activity() {
                     destination.install(it) { model ->
                         val silence = FloatArray(320)
                         if (wake) {
+                            check(power.enabled)
                             StreamingKeyword(model).use { engine ->
-                                repeat(50) { frame -> check(engine.accept(silence, frame.toLong() * silence.size) == null) }
+                                repeat(50) { frame ->
+                                    check(power.enabled && engine.accept(silence, frame.toLong() * silence.size) == null)
+                                }
                             }
                         } else {
-                            StreamingSpeech(model).use { engine -> repeat(50) { engine.accept(silence) } }
+                            check(power.enabled)
+                            StreamingSpeech(model).use { engine -> repeat(50) { check(power.enabled); engine.accept(silence) } }
                         }
                     }
                 }
@@ -380,9 +419,33 @@ class MainActivity : Activity() {
         })
     }
 
+    private fun suspendCapture(message: String) {
+        hideConfirmation()
+        enrollment = null
+        gate.disable(StopReason.LIFECYCLE)
+        if (canUseFriday()) status.text = message
+    }
+
+    private fun powerChanged() {
+        if (!power.enabled) suspendCapture(if (workerActive) "Off · releasing microphone and models" else "Off")
+        if (canUseFriday()) renderModel()
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        suspendCapture("Listening stopped due to memory pressure")
+    }
+
+    override fun onDestroy() {
+        power.stopListening(powerListener)
+        getSystemService(PowerManager::class.java)?.removeThermalStatusListener(thermalListener)
+        super.onDestroy()
+    }
+
     override fun onResume() {
         super.onResume()
         visible = true
+        powerChanged()
     }
 
     private fun hideConfirmation() {
@@ -410,7 +473,7 @@ class MainActivity : Activity() {
     }
     private fun callMode(manager: AudioManager) = manager.mode == AudioManager.MODE_IN_CALL || manager.mode == AudioManager.MODE_IN_COMMUNICATION || manager.mode == AudioManager.MODE_RINGTONE
     private fun start(wakeTest: Boolean = false, drill: WakeEnrollment? = null) {
-        if (!canUseFriday() || workerActive || !permitted()) return
+        if (!canUseFriday() || !power.enabled || thermallyLimited || workerActive || !permitted()) return
         hideConfirmation()
         val model = vault.installed() ?: return
         val wakeModel = if (wakeTest) wakeVault.installed() ?: return else null
@@ -574,7 +637,8 @@ class MainActivity : Activity() {
                             button.text = "Start listening"; renderModel()
                             report = metrics
                             val s = gate.snapshot()
-                            if (canUseFriday() && drill != null && drill === enrollment && drillResult != null &&
+                            if (canUseFriday() && !power.enabled) status.text = "Off"
+                            else if (canUseFriday() && drill != null && drill === enrollment && drillResult != null &&
                                 s.state != AudioState.ERROR && s.state != AudioState.SUSPENDED) {
                                 val usable = peak >= 250 && clipped <= maxOf(1L, captured / 100)
                                 val advanced = drill.record(drillResult == true, usable)

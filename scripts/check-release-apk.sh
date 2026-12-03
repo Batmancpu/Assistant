@@ -9,10 +9,7 @@ test "$actual" = "$expected" || { printf 'Unexpected permission set\n%s\n' "$per
 badging="$("$ANDROID_TOOLS/aapt" dump badging "$apk")"
 grep -F "package: name='$PACKAGE_ID' versionCode='$VERSION_CODE' versionName='$VERSION_NAME'" <<< "$badging"
 grep -F "launchable-activity: name='$PACKAGE_ID.MainActivity'" <<< "$badging"
-tree="$("$ANDROID_TOOLS/aapt" dump xmltree "$apk" AndroidManifest.xml)"
-components="$(grep -E '^ +E: (activity|activity-alias|provider|receiver|service)( |$)' <<< "$tree")"
-test "$(wc -l <<< "$components")" = 1
-grep -E 'E: activity ' <<< "$components"
+"$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print "$apk" | python3 scripts/check-components.py "$PACKAGE_ID"
 python3 scripts/verify-apk.py "$apk"
 
 if [[ "${2:-}" == signed ]]; then

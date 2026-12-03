@@ -2,23 +2,31 @@ package com.mangoloads.assistant
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.pm.PackageManager
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
+import android.media.AudioRecordingConfiguration
 import android.media.MediaRecorder
 import android.os.Bundle
-import android.os.SystemClock
 import android.os.Debug
+import android.os.SystemClock
 import android.widget.*
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Foreground benchmark only. No transcript persistence or command execution. */
+/** Foreground benchmark only. No transcript persistence, display, or action execution. */
 class MainActivity : Activity() {
+    companion object { private val microphoneOwner = AtomicBoolean(false) }
     private lateinit var status: TextView
     private lateinit var button: Button
-    private val running = AtomicBoolean(false)
-    private val canceled = AtomicBoolean(false)
-    private var visible = false
+    private val gate = AudioGate()
+    private var visible = false // Main thread only.
+    private var workerActive = false
+    private var token: SessionToken? = null
+    private var report = "No benchmark completed"
+    private fun permitted() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         val layout = LinearLayout(this).apply {
@@ -26,84 +34,165 @@ class MainActivity : Activity() {
             val pad = (24 * resources.displayMetrics.density).toInt()
             setPadding(pad, pad * 2, pad, pad)
         }
-        layout.addView(TextView(this).apply { text = "Assistant · speech benchmark"; textSize = 24f })
+        layout.addView(TextView(this).apply { text = "Assistant · audio benchmark"; textSize = 24f })
         layout.addView(TextView(this).apply {
-            text = "English only. Tap to test. No action is executed. Speak after Ready. Audio stays in memory."
+            text = "English only. Tap to test, then speak after Ready. No device actions. Audio and transcript are not saved."
             textSize = 16f
         })
         button = Button(this).apply { text = "Start listening"; setOnClickListener {
-            if (running.get()) { canceled.set(true); isEnabled = false }
-            else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
+            if (workerActive) {
+                token?.let { gate.cancel(it) }; status.text = "Cancelling"; isEnabled = false
+            } else if (!permitted()) {
                 requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 100)
-            else start()
+            } else start()
         } }
         layout.addView(button)
         status = TextView(this).apply { textSize = 18f; text = "Idle"; isSaveEnabled = false }
         layout.addView(status)
+        layout.addView(Button(this).apply {
+            text = "Copy diagnostic report"
+            setOnClickListener {
+                val s = gate.snapshot()
+                getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(
+                    "Assistant diagnostics", "Engine: sherpa-onnx 2.0.3 / Zipformer 20M INT8\n" +
+                    "State: ${s.state}; reason: ${s.reason}; generation: ${s.generation}\n" +
+                    "Accepted previews: ${s.accepted}; rejected: ${s.rejected}\n" + report))
+            }
+        })
         setContentView(layout)
     }
-    override fun onStart() { super.onStart(); visible = true }
+    override fun onStart() { super.onStart(); visible = true; gate.enable(permitted()) }
     override fun onStop() {
         visible = false
-        canceled.set(true)
+        gate.disable(StopReason.LIFECYCLE)
         status.text = "Idle"
         super.onStop()
     }
-    private fun update(message: String) = runOnUiThread { if (visible && !canceled.get()) status.text = message }
+    private fun update(t: SessionToken, message: String) = runOnUiThread {
+        if (visible && gate.current(t)) status.text = message
+    }
+    private fun callMode(manager: AudioManager) = manager.mode == AudioManager.MODE_IN_CALL || manager.mode == AudioManager.MODE_IN_COMMUNICATION || manager.mode == AudioManager.MODE_RINGTONE
     private fun start() {
-        if (!visible || !running.compareAndSet(false, true)) return
-        canceled.set(false); button.text = "Cancel"; status.text = "Loading model…"
+        if (!visible || workerActive || !permitted()) return
+        val manager = getSystemService(AudioManager::class.java) ?: run { status.text = "Audio manager unavailable"; return }
+        gate.enable(true)
+        val t = gate.activate() ?: return
+        if (!microphoneOwner.compareAndSet(false, true)) {
+            gate.cancel(t); status.text = "Previous capture is still releasing"; return
+        }
+        token = t; workerActive = true; button.text = "Cancel"; status.text = "Loading model…"
         Thread({
             var mic: AudioRecord? = null
+            var speech: StreamingAsr? = null
+            val pcm = ShortArray(320)
+            val samples = FloatArray(320)
+            var callback: AudioManager.AudioRecordingCallback? = null
+            var modeListener: AudioManager.OnModeChangedListener? = null
+            var initMs = 0L
+            var decodeNs = 0L
+            var captured = 0L
+            var outcome = "Cancelled"
+            var preview: RecognitionPreview? = null
+            val cpuStart = SystemClock.currentThreadTimeMillis()
+            var pss = 0L
             try {
+                if (callMode(manager)) { gate.suspend(StopReason.MIC_BUSY); outcome = "Microphone busy"; return@Thread }
                 val init = SystemClock.elapsedRealtime()
-                StreamingSpeech(assets).use { speech ->
-                    val initMs = SystemClock.elapsedRealtime() - init
-                    if (canceled.get()) return@use
-                    val min = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-                    require(min > 0)
-                    val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000,
-                        AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, 6400))
-                    mic = rec
-                    check(rec.state == AudioRecord.STATE_INITIALIZED)
-                    if (canceled.get()) return@use
-                    rec.startRecording()
-                    check(rec.recordingState == AudioRecord.RECORDSTATE_RECORDING)
-                    update("Ready — speak now")
-                    val pcm = ShortArray(320)
-                    var decodeNs = 0L
-                    val deadline = SystemClock.elapsedRealtime() + 12_000
-                    while (!canceled.get() && SystemClock.elapsedRealtime() < deadline) {
-                        val n = rec.read(pcm, 0, pcm.size, AudioRecord.READ_BLOCKING)
-                        if (n < 0) error("capture failed")
-                        if (n == 0) continue
-                        val samples = FloatArray(n) { pcm[it] / 32768f }
-                        val t = SystemClock.elapsedRealtimeNanos()
-                        speech.accept(samples)
-                        val ended = speech.endpoint()
-                        decodeNs += SystemClock.elapsedRealtimeNanos() - t
-                        samples.fill(0f); pcm.fill(0)
-                        if (ended) {
-                            val final = speech.text()
-                            val preview = CommandPreview.classify(final) ?: "UNSUPPORTED"
-                            update("Recognized: " + final.ifBlank { "(no speech)" } +
-                                "\nPreview: " + preview + "\nModel init: " + initMs +
-                                " ms\nCumulative decoder work: " + (decodeNs / 1_000_000) +
-                                " ms\nProcess PSS: " + (Debug.getPss() / 1024) + " MiB\nNo action executed.")
-                            return@use
+                val engine = StreamingSpeech(assets)
+                speech = engine
+                initMs = SystemClock.elapsedRealtime() - init
+                if (!gate.current(t) || !permitted()) return@Thread
+                val min = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                require(min > 0)
+                val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000,
+                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, 6400))
+                mic = rec
+                check(rec.state == AudioRecord.STATE_INITIALIZED)
+                val recordingCallback = object : AudioManager.AudioRecordingCallback() {
+                    override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>) {
+                        if (gate.current(t) && configs.any { it.isClientSilenced }) gate.suspend(StopReason.MIC_BUSY)
+                    }
+                }
+                callback = recordingCallback
+                rec.registerAudioRecordingCallback(mainExecutor, recordingCallback)
+                val listener = AudioManager.OnModeChangedListener { mode ->
+                    if (gate.current(t) && (mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION || mode == AudioManager.MODE_RINGTONE)) gate.suspend(StopReason.MIC_BUSY)
+                }
+                modeListener = listener
+                manager.addOnModeChangedListener(mainExecutor, listener)
+                if (!gate.current(t) || !permitted() || callMode(manager)) {
+                    gate.suspend(StopReason.MIC_BUSY); return@Thread
+                }
+                rec.startRecording()
+                check(rec.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+                if (!gate.capturing(t)) return@Thread
+                update(t, "Ready — speak now")
+                val deadline = SystemClock.elapsedRealtime() + 12_000
+                var filled = 0
+                while (gate.current(t) && SystemClock.elapsedRealtime() < deadline) {
+                    if (!permitted()) { gate.suspend(StopReason.PERMISSION); break }
+                    val n = rec.read(pcm, filled, pcm.size - filled, AudioRecord.READ_NON_BLOCKING)
+                    if (n < 0) error("capture failed")
+                    if (n == 0) { Thread.sleep(8); continue }
+                    filled += n
+                    if (filled != pcm.size) continue
+                    if (!gate.current(t)) break
+                    for (i in pcm.indices) samples[i] = pcm[i] / 32768f
+                    captured += pcm.size
+                    val start = SystemClock.elapsedRealtimeNanos()
+                    engine.accept(samples)
+                    val ended = engine.endpoint()
+                    decodeNs += SystemClock.elapsedRealtimeNanos() - start
+                    pcm.fill(0); samples.fill(0f); filled = 0
+                    if (ended && SystemClock.elapsedRealtime() < deadline && gate.finalizing(t)) {
+                        // Release the microphone before final text extraction and native teardown.
+                        rec.stop()
+                        callback?.let { rec.unregisterAudioRecordingCallback(it) }; callback = null
+                        rec.release(); mic = null
+                        if (gate.current(t)) {
+                            preview = gate.finish(t, engine.text())
+                            outcome = if (preview == null) "No supported preview" else "Supported preview (not executable)"
+                        }
+                        break
+                    }
+                }
+                if (gate.snapshot().state == AudioState.CAPTURING && gate.current(t)) {
+                    gate.cancel(t, StopReason.TIMEOUT); outcome = "Timed out — no result"
+                }
+                pss = Debug.getPss()
+            } catch (_: Exception) {
+                gate.fail(t, StopReason.ENGINE_FAILURE); outcome = "Recognition unavailable"
+            } catch (_: LinkageError) {
+                gate.fail(t, StopReason.ENGINE_FAILURE); outcome = "Native engine unavailable"
+            } finally {
+                try { mic?.let { rec ->
+                    try { if (rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) rec.stop() } catch (_: Exception) {}
+                    try { callback?.let { rec.unregisterAudioRecordingCallback(it) } } catch (_: Exception) {}
+                    try { rec.release() } catch (_: Exception) {}
+                } } finally {
+                    try { modeListener?.let { manager.removeOnModeChangedListener(it) } } catch (_: Exception) {}
+                    pcm.fill(0); samples.fill(0f)
+                    try { speech?.close() } catch (_: Exception) { gate.fail(t, StopReason.ENGINE_FAILURE) }
+                    catch (_: LinkageError) { gate.fail(t, StopReason.ENGINE_FAILURE) }
+                    microphoneOwner.set(false)
+                    val metrics = "Outcome: " + outcome + "\nModel init ms: " + initMs +
+                        "\nDecode work ms: " + decodeNs / 1_000_000 +
+                        "\nCaptured samples: " + captured +
+                        "\nWorker CPU ms: " + (SystemClock.currentThreadTimeMillis() - cpuStart) +
+                        "\nSampled process PSS KiB: " + pss + " (not peak/total)\nNo action executed"
+                    runOnUiThread {
+                        workerActive = false; token = null
+                        if (!isDestroyed) {
+                            button.text = "Start listening"; button.isEnabled = true
+                            report = metrics
+                            val s = gate.snapshot()
+                            if (visible) status.text = when {
+                                gate.current(t) -> (preview?.let { "Preview: " + it.command.name + "\n" } ?: "") + metrics
+                                s.state == AudioState.ERROR || s.state == AudioState.SUSPENDED -> "Stopped: ${s.reason}"
+                                else -> "Stopped — no action executed"
+                            }
                         }
                     }
-                    if (!canceled.get()) update("Timed out — no action executed")
-                }
-            } catch (_: Exception) { update("Recognition unavailable — no action executed") }
-              catch (_: LinkageError) { update("Native engine unavailable — no action executed") }
-            finally {
-                try { if (mic?.recordingState == AudioRecord.RECORDSTATE_RECORDING) mic?.stop() } catch (_: Exception) {}
-                try { mic?.release() } finally {
-                    running.set(false)
-                    runOnUiThread { if (!isDestroyed) { button.text = "Start listening"; button.isEnabled = true
-                        if (canceled.get()) status.text = "Idle"
-                    } }
                 }
             }
         }, "assistant-asr").start()

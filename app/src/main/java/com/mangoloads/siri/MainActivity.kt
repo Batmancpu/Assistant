@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.CancellationSignal
 import android.view.View
 import android.view.WindowManager
+import android.view.WindowInsets
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.pm.PackageManager
@@ -63,6 +64,7 @@ class MainActivity : Activity() {
     private lateinit var confirmationButton: Button
     private val confirmation = ManualCommandConfirmation()
     private val controls by lazy { NativeControls(this) }
+    private lateinit var cameraActivation: ManualActivationView
     private lateinit var status: TextView
     private lateinit var button: Button
     private val gate = AudioGate()
@@ -94,6 +96,15 @@ class MainActivity : Activity() {
         content = page()
         about = page()
         val layout = content
+        layout.setPadding(layout.paddingLeft, 0, layout.paddingRight, layout.paddingBottom)
+        cameraActivation = ManualActivationView(this).apply {
+            onActivate {
+                if (canUseFriday() && !workerActive && !importing) {
+                    if (permitted()) start() else requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 100)
+                }
+            }
+        }
+        layout.addView(cameraActivation, LinearLayout.LayoutParams(-1, -2))
         layout.addView(TextView(this).apply { text = "Friday · audio benchmark"; textSize = 24f })
         layout.addView(TextView(this).apply {
             text = "English only. Tap to test, then speak after Ready. Review the matched command and tap to request the handoff. Voice alone cannot execute it."
@@ -218,7 +229,17 @@ class MainActivity : Activity() {
         pages.addView(locked)
         pages.addView(content)
         pages.addView(about)
-        setContentView(ScrollView(this).apply { addView(pages) })
+        val scroll = ScrollView(this).apply {
+            addView(pages)
+            setOnApplyWindowInsetsListener { view, insets ->
+                val safe = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+                cameraActivation.requestLayout()
+                insets
+            }
+        }
+        setContentView(scroll)
+        scroll.requestApplyInsets()
         renderAccess()
     }
 
@@ -274,6 +295,7 @@ class MainActivity : Activity() {
         enrollmentButton.visibility = if (ready && wakeVault.installed() != null) View.VISIBLE else View.GONE
         enrollmentButton.isEnabled = !workerActive && !importing
         enrollmentButton.text = if (enrollment == null) "Start wake enrollment" else "Stop wake enrollment"
+        cameraActivation.setAvailable(ready && !importing && !workerActive)
         if (!workerActive) button.isEnabled = ready && !importing
     }
 

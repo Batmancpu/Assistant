@@ -41,7 +41,7 @@ assert processor.decode(pieces) == phrase
 for negative in ("FRIDAY", "HEY BLUE", "HEY DEXTER", "AMBER ORBIT"):
     assert processor.encode(negative, out_type=str) != pieces
 keywords = (" ".join(pieces) + " @HEY_FRIDAY\n").encode()
-(assets / "kws-keywords.txt").write_bytes(keywords)
+assert (assets / "kws-keywords.txt").read_bytes() == keywords
 payload["keywords.txt"] = keywords
 payload["LICENSE"] = (assets / "licenses" / "sherpa-onnx-LICENSE").read_bytes()
 path = Path("build/release") / os.environ["MODEL_PACK"]

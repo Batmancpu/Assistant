@@ -1,0 +1,26 @@
+#!/usr/bin/env python3
+import sys, zipfile, hashlib
+expected_model={
+    "encoder.onnx":"3810755ce7c3ab26b42a8bcf39d191308fa27fb0f53358823ba46141d03b7eb3",
+    "decoder.onnx":"21e2a2acd961b3ac72f55be2f10f1a285e1b0b0ba010d7c0b6eab141411b163c",
+    "joiner.onnx":"e085d73b593cf9b0707f370dbd656d58327d3fe36d80d849202ef81df02cb01e",
+    "tokens.txt":"49e3c2646595fd907228b3c6787069658f67b17377c60aeb8619c4551b2316fb",
+}
+notices={"NOTICE.md","sherpa-onnx-LICENSE","onnxruntime-LICENSE","onnxruntime-ThirdPartyNotices.txt",
+"kaldi-native-fbank-LICENSE","kaldi-native-io-LICENSE","kissfft-COPYING","kissfft-LICENSES-BSD-3-Clause",
+"openfst-AUTHORS","openfst-COPYING","utf8proc-LICENSE.md","kaldifst-LICENSE","kaldi-decoder-LICENSE",
+"kaldi-hmm-gmm-LICENSE","simple-sentencepiece-LICENSE","json-LICENSE.MIT","hclust-cpp-LICENSE",
+"eigen-COPYING.APACHE","eigen-COPYING.BSD","eigen-COPYING.MINPACK","eigen-COPYING.MPL2","eigen-COPYING.README","eigen-LICENSE",
+"android-ndk-30-NOTICE"}
+with zipfile.ZipFile(sys.argv[1]) as z:
+    names=z.namelist()
+    libs=[n for n in names if n.startswith("lib/") and n.endswith(".so")]
+    assert libs and all(n.startswith("lib/arm64-v8a/") for n in libs), libs
+    assert "lib/arm64-v8a/libsherpa-onnx-jni.so" in libs
+    assert hashlib.sha256(z.read("lib/arm64-v8a/libonnxruntime.so")).hexdigest()=="33847ad43bffe204699fd4a27f7f3603452a8cdaf2f9a44983a0bc31ffcf2da1"
+    for name,digest in expected_model.items():
+        assert hashlib.sha256(z.read("assets/asr/"+name)).hexdigest()==digest, name
+    for name in notices:
+        assert len(z.read("assets/licenses/"+name))>0, name
+    assert "https://github.com/Batmancpu/Assistant/releases/tag/v0.0.1" in z.read("assets/licenses/NOTICE.md").decode()
+    print("Verified ARM64 native libraries, all four ASR payload hashes and required license assets:",len(notices))

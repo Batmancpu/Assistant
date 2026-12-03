@@ -41,7 +41,23 @@ class MainActivity : Activity() {
         }
         ModelVault(File(noBackupFilesDir, "models"), descriptor.getProperty("revision"), manifest, hashes)
     }
+    private val wakeVault by lazy {
+        val manifest = assets.open("kws.properties").use { it.readBytes() }
+        val descriptor = Properties().apply { manifest.inputStream().use { load(it) } }
+        val files = listOf("encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt", "UPSTREAM-README.md")
+        val hashes = files.associateWith { descriptor.getProperty(it) }.toMutableMap()
+        val pinnedAssets = mapOf("keywords.txt" to "kws-keywords.txt", "LICENSE" to "licenses/sherpa-onnx-LICENSE")
+        for ((name, source) in pinnedAssets) {
+            val bytes = assets.open(source).use { it.readBytes() }
+            hashes[name] = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        }
+        ModelVault(File(noBackupFilesDir, "wake-models"), descriptor.getProperty("revision"), manifest, hashes)
+    }
     private var pickedPack: Uri? = null
+    private var pickedWakePack: Uri? = null
+    private lateinit var wakeButton: Button
+    private lateinit var enrollmentButton: Button
+    private var enrollment: WakeEnrollment? = null
     private var importing = false
     private lateinit var modelButton: Button
     private lateinit var confirmationButton: Button
@@ -97,19 +113,36 @@ class MainActivity : Activity() {
                 if (!canUseFriday() || importing || workerActive || vault.installed() != null) return@setOnClickListener
                 val selected = pickedPack
                 if (selected == null) {
-                    val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                        .setType("*/*")
-                    try {
-                        startActivityForResult(picker, 201)
-                    } catch (_: android.content.ActivityNotFoundException) {
-                        status.text = "Android file picker unavailable"
-                    }
+                    choosePack(201)
                 } else {
                     importModel(selected)
                 }
             }
         }
         layout.addView(modelButton)
+        wakeButton = Button(this).apply {
+            setOnClickListener {
+                if (!canUseFriday() || importing || workerActive) return@setOnClickListener
+                val selected = pickedWakePack
+                if (wakeVault.installed() == null) {
+                    if (selected == null) choosePack(202) else importModel(selected, wake = true)
+                } else if (permitted()) {
+                    start(wakeTest = true, drill = enrollment)
+                } else {
+                    requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 100)
+                }
+            }
+        }
+        layout.addView(wakeButton)
+        enrollmentButton = Button(this).apply {
+            setOnClickListener {
+                if (!canUseFriday() || workerActive) return@setOnClickListener
+                enrollment = if (enrollment == null) WakeEnrollment() else null
+                status.text = enrollment?.instruction ?: "Wake enrollment stopped"
+                renderModel()
+            }
+        }
+        layout.addView(enrollmentButton)
         status = TextView(this).apply { textSize = 18f; text = "Idle"; isSaveEnabled = false }
         layout.addView(status)
         confirmationButton = Button(this).apply {
@@ -204,9 +237,21 @@ class MainActivity : Activity() {
     @Deprecated("Platform Activity callback")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == 201 && resultCode == RESULT_OK) {
-            pickedPack = data?.data?.takeIf { it.scheme == "content" }
-            if (canUseFriday()) renderModel()
+        if (resultCode != RESULT_OK) return
+        val selected = data?.data?.takeIf { it.scheme == "content" }
+        when (requestCode) {
+            201 -> pickedPack = selected
+            202 -> pickedWakePack = selected
+        }
+        if (canUseFriday()) renderModel()
+    }
+
+    private fun choosePack(requestCode: Int) {
+        val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+        try {
+            startActivityForResult(picker, requestCode)
+        } catch (_: android.content.ActivityNotFoundException) {
+            status.text = "Android file picker unavailable"
         }
     }
 
@@ -219,21 +264,36 @@ class MainActivity : Activity() {
             pickedPack != null -> "Install selected model pack"
             else -> "Choose offline model pack"
         }
+        wakeButton.visibility = if (ready) View.VISIBLE else View.GONE
+        wakeButton.isEnabled = !importing && !workerActive
+        wakeButton.text = when {
+            wakeVault.installed() != null -> "Test ${WakeConfig.PHRASE}"
+            pickedWakePack != null -> "Install selected wake pack"
+            else -> "Choose offline wake pack"
+        }
+        enrollmentButton.visibility = if (ready && wakeVault.installed() != null) View.VISIBLE else View.GONE
+        enrollmentButton.isEnabled = !workerActive && !importing
+        enrollmentButton.text = if (enrollment == null) "Start wake enrollment" else "Stop wake enrollment"
         if (!workerActive) button.isEnabled = ready && !importing
     }
 
-    private fun importModel(uri: Uri) {
-        pickedPack = null
+    private fun importModel(uri: Uri, wake: Boolean = false) {
+        if (wake) pickedWakePack = null else pickedPack = null
         importing = true
         renderModel()
         Thread({
             val message = try {
                 val input = contentResolver.openInputStream(uri) ?: error("Model file unavailable")
                 input.use {
-                    vault.install(it) { model ->
-                        StreamingSpeech(model).use { engine ->
-                            val silence = FloatArray(320)
-                            repeat(50) { engine.accept(silence) }
+                    val destination = if (wake) wakeVault else vault
+                    destination.install(it) { model ->
+                        val silence = FloatArray(320)
+                        if (wake) {
+                            StreamingKeyword(model).use { engine ->
+                                repeat(50) { frame -> check(engine.accept(silence, frame.toLong() * silence.size) == null) }
+                            }
+                        } else {
+                            StreamingSpeech(model).use { engine -> repeat(50) { engine.accept(silence) } }
                         }
                     }
                 }
@@ -312,6 +372,7 @@ class MainActivity : Activity() {
         hideConfirmation()
         visible = false
         access.lock()
+        enrollment = null
         promptCancellation?.cancel()
         promptCancellation = null
         noticeDialog?.dismiss()
@@ -326,10 +387,11 @@ class MainActivity : Activity() {
         if (canUseFriday() && gate.current(t)) status.text = message
     }
     private fun callMode(manager: AudioManager) = manager.mode == AudioManager.MODE_IN_CALL || manager.mode == AudioManager.MODE_IN_COMMUNICATION || manager.mode == AudioManager.MODE_RINGTONE
-    private fun start() {
+    private fun start(wakeTest: Boolean = false, drill: WakeEnrollment? = null) {
         if (!canUseFriday() || workerActive || !permitted()) return
         hideConfirmation()
         val model = vault.installed() ?: return
+        val wakeModel = if (wakeTest) wakeVault.installed() ?: return else null
         val manager = getSystemService(AudioManager::class.java) ?: run { status.text = "Audio manager unavailable"; return }
         gate.enable(true)
         val t = gate.activate() ?: return
@@ -337,9 +399,17 @@ class MainActivity : Activity() {
             gate.cancel(t); status.text = "Previous capture is still releasing"; return
         }
         token = t; workerActive = true; button.text = "Cancel"; status.text = "Loading model…"
+        renderModel()
         Thread({
             var mic: AudioRecord? = null
             var speech: StreamingAsr? = null
+            var keyword: KeywordDetector? = null
+            val wakeHistory = if (wakeTest) PcmRing(16_000) else null
+            val replay = if (wakeTest) FloatArray(16_000) else null
+            var detected = false
+            var peak = 0
+            var clipped = 0
+            var drillResult: Boolean? = null
             val pcm = ShortArray(320)
             val samples = FloatArray(320)
             var callback: AudioManager.AudioRecordingCallback? = null
@@ -356,6 +426,7 @@ class MainActivity : Activity() {
                 val init = SystemClock.elapsedRealtime()
                 val engine = StreamingSpeech(model)
                 speech = engine
+                keyword = wakeModel?.let(::StreamingKeyword)
                 initMs = SystemClock.elapsedRealtime() - init
                 if (!gate.current(t) || !permitted()) return@Thread
                 val min = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
@@ -382,8 +453,8 @@ class MainActivity : Activity() {
                 rec.startRecording()
                 check(rec.recordingState == AudioRecord.RECORDSTATE_RECORDING)
                 if (!gate.capturing(t)) return@Thread
-                update(t, "Ready — speak now")
-                val deadline = SystemClock.elapsedRealtime() + 12_000
+                update(t, drill?.instruction ?: if (wakeTest) "Ready — say ${WakeConfig.PHRASE} and a command" else "Ready — speak now")
+                var deadline = SystemClock.elapsedRealtime() + if (wakeTest) 8_000 else 12_000
                 var filled = 0
                 while (gate.current(t) && SystemClock.elapsedRealtime() < deadline) {
                     if (!permitted()) { gate.suspend(StopReason.PERMISSION); break }
@@ -393,10 +464,44 @@ class MainActivity : Activity() {
                     filled += n
                     if (filled != pcm.size) continue
                     if (!gate.current(t)) break
-                    for (i in pcm.indices) samples[i] = pcm[i] / 32768f
+                    for (i in pcm.indices) {
+                        samples[i] = pcm[i] / 32768f
+                        if (drill != null) {
+                            val amplitude = kotlin.math.abs(pcm[i].toInt())
+                            peak = maxOf(peak, amplitude)
+                            if (amplitude >= 32760) clipped++
+                        }
+                    }
+                    val firstSample = captured
                     captured += pcm.size
                     val start = SystemClock.elapsedRealtimeNanos()
-                    engine.accept(samples)
+                    val detector = keyword
+                    if (detector != null && wakeHistory != null && replay != null) {
+                        wakeHistory.append(samples)
+                        val wake = detector.accept(samples, firstSample)
+                        if (wake == null) {
+                            decodeNs += SystemClock.elapsedRealtimeNanos() - start
+                            pcm.fill(0); samples.fill(0f); filled = 0
+                            continue
+                        }
+                        val count = wakeHistory.copyFrom(wake.phraseEndSample, replay)
+                            ?: error("Wake handoff fell outside retained audio")
+                        if (count > 0) engine.accept(replay.copyOf(count))
+                        replay.fill(0f)
+                        wakeHistory.clear()
+                        detector.close()
+                        keyword = null
+                        detected = true
+                        if (drill != null) {
+                            drillResult = true
+                            gate.cancel(t)
+                            break
+                        }
+                        deadline = SystemClock.elapsedRealtime() + 12_000
+                        update(t, "Wake phrase detected — listening")
+                    } else {
+                        engine.accept(samples)
+                    }
                     val ended = engine.endpoint()
                     decodeNs += SystemClock.elapsedRealtimeNanos() - start
                     pcm.fill(0); samples.fill(0f); filled = 0
@@ -413,7 +518,9 @@ class MainActivity : Activity() {
                     }
                 }
                 if (gate.snapshot().state == AudioState.CAPTURING && gate.current(t)) {
-                    gate.cancel(t, StopReason.TIMEOUT); outcome = "Timed out — no result"
+                    gate.cancel(t, StopReason.TIMEOUT)
+                    if (drill != null) drillResult = false
+                    outcome = if (wakeTest && !detected) "Wake phrase not detected" else "Timed out — no result"
                 }
                 pss = Debug.getPss()
             } catch (_: Exception) {
@@ -427,26 +534,35 @@ class MainActivity : Activity() {
                     try { rec.release() } catch (_: Exception) {}
                 } } finally {
                     try { modeListener?.let { manager.removeOnModeChangedListener(it) } } catch (_: Exception) {}
-                    pcm.fill(0); samples.fill(0f)
+                    pcm.fill(0); samples.fill(0f); replay?.fill(0f); wakeHistory?.clear()
+                    try { keyword?.close() } catch (_: Exception) { gate.fail(t, StopReason.ENGINE_FAILURE) }
+                    catch (_: LinkageError) { gate.fail(t, StopReason.ENGINE_FAILURE) }
                     try { speech?.close() } catch (_: Exception) { gate.fail(t, StopReason.ENGINE_FAILURE) }
                     catch (_: LinkageError) { gate.fail(t, StopReason.ENGINE_FAILURE) }
                     microphoneOwner.set(false)
                     val metrics = "Outcome: " + outcome + "\nModel init ms: " + initMs +
                         "\nDecode work ms: " + decodeNs / 1_000_000 +
                         "\nCaptured samples: " + captured +
+                        "\nWake trial detected: " + detected +
                         "\nWorker CPU ms: " + (SystemClock.currentThreadTimeMillis() - cpuStart) +
                         "\nSampled process PSS KiB: " + pss + " (not peak/total)\nNo action executed"
                     runOnUiThread {
                         workerActive = false; token = null
                         if (!isDestroyed) {
-                            button.text = "Start listening"; button.isEnabled = true
+                            button.text = "Start listening"; renderModel()
                             report = metrics
                             val s = gate.snapshot()
-                            if (canUseFriday()) status.text = when {
+                            if (canUseFriday() && drill != null && drill === enrollment && drillResult != null &&
+                                s.state != AudioState.ERROR && s.state != AudioState.SUSPENDED) {
+                                val usable = peak >= 250 && clipped <= maxOf(1L, captured / 100)
+                                val advanced = drill.record(drillResult == true, usable)
+                                status.text = if (advanced) drill.instruction else "Retry with clearer audio. ${drill.instruction}"
+                                if (drill.complete) { enrollment = null; renderModel() }
+                            } else if (canUseFriday()) status.text = when {
                                 gate.current(t) -> {
                                     val result = preview
                                     val instruction = result?.instruction
-                                    if (result != null && instruction != null) {
+                                    if (!wakeTest && result != null && instruction != null) {
                                         confirmation.offer(result, SystemClock.elapsedRealtime())
                                         confirmationButton.text = instruction.label
                                         confirmationButton.visibility = View.VISIBLE

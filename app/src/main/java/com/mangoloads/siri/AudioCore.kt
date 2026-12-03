@@ -19,8 +19,10 @@ interface KeywordDetector : AutoCloseable {
     fun accept(samples: FloatArray, firstSample: Long): WakeDetection?
     fun reset()
 }
-/** Temporary internal test phrase only. No production phrase approval or installed detector. */
-object WakeConfig { const val TEST_PHRASE = "amber orbit" }
+object WakeConfig {
+    const val PHRASE = "Hey Friday"
+    internal const val RESULT_LABEL = "HEY_FRIDAY"
+}
 
 class AudioGate {
     private var generation = 0L

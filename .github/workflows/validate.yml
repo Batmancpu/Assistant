@@ -9,18 +9,7 @@ concurrency:
   group: assistant-main-validation
   cancel-in-progress: false
 jobs:
-  audit-kws:
-    if: github.event_name == 'push' && startsWith(github.event.head_commit.message, 'KWS audit:')
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Inspect the official English KWS archive
-        run: bash scripts/audit-kws.sh
   validate:
-    if: github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'KWS audit:')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -56,7 +45,8 @@ jobs:
         run: |
           set -euo pipefail
           source scripts/release-env.sh
-          if [[ -n "$MODEL_PACK" ]]; then python3 scripts/make-model-pack.py; fi
+          if [[ "$MODEL_PACK" == Friday-ASR-* ]]; then python3 scripts/make-model-pack.py; fi
+          if [[ "$MODEL_PACK" == Friday-KWS-* ]]; then bash scripts/prepare-kws-pack.sh; fi
       - name: Test and compile
         run: gradle --no-daemon :app:testDebugUnitTest :app:assembleRelease
       - name: Check package, permissions, components, native libraries and notices
@@ -107,6 +97,7 @@ jobs:
           path: |
             build/release/Friday-*-arm64.apk
             build/release/Friday-ASR-*.zip
+            build/release/Friday-KWS-*.zip
             build/release/eigen-5.0.1.tar.gz
             build/release/SHA256SUMS.txt
             build/release/BUILD-PROVENANCE.txt

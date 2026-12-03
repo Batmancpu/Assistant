@@ -60,6 +60,17 @@ class ModelVaultTest {
         }
     }
 
+    @Test fun detectsChangedInstalledPayloadBeforeEngineUseAndSupportsRecovery() {
+        val vault = vault()
+        val installed = vault.install(archive(entries)) {}
+        assertTrue(vault.verify(installed))
+        File(installed, "encoder.onnx").writeBytes(byteArrayOf(5))
+        assertFalse(vault.verify(installed))
+        assertTrue(vault.reset())
+        assertNull(vault.installed())
+        assertTrue(vault.verify(vault.install(archive(entries)) {}))
+    }
+
     @Test fun failedSmokeTestLeavesNoInstalledRevisionAndAllowsRetry() {
         val vault = vault()
         assertThrows(IllegalStateException::class.java) { vault.install(archive(entries)) { error("Native initialization failed") } }

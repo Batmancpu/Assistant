@@ -1,0 +1,9 @@
+Install Friday through Obtainium using the Batmancpu/Assistant repository. If coming from com.mangoloads.assistant, install Friday as the separate com.mangoloads.siri app.
+
+Import the ASR ZIP once. The optional wake ZIP is only for foreground trials. Upgrade Friday and verify both packs and practice counts are still available.
+
+Try unlock, cancel, rotate and leave Friday. Check capture begins only after a tap, and the tile stops capture and stays Off after locking or rebooting.
+
+Try a timer, app and settings handoff. Check a contact and draft before opening the destination. Test that voice alone never sends or calls.
+
+Check camera-area swipes, system capsules and reduced motion. Test voice input during calls, camera and dictation. Copy the content-free diagnostic report after failures.

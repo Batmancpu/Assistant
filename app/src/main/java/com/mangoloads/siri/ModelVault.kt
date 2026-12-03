@@ -21,7 +21,40 @@ internal class ModelVault(
         directory.isDirectory && hashes.keys.all { File(directory, it).isFile }
     }
 
+    private data class Stamp(val name: String, val length: Long, val modified: Long)
+    private var lastVerified: List<Stamp>? = null
     private companion object { val importLock = Any() }
+
+    /** Called on the model executor before constructing JNI objects. */
+    fun verify(directory: File): Boolean = synchronized(importLock) {
+        if (directory != installed()) return false
+        val stamps = hashes.keys.map { name ->
+            val file = File(directory, name)
+            Stamp(name, file.length(), file.lastModified())
+        }
+        if (stamps == lastVerified) return true
+        val buffer = ByteArray(64 * 1024)
+        for ((name, expected) in hashes) {
+            val file = File(directory, name)
+            if (file.length() !in 1..MAX_PACK_BYTES) return false
+            val digest = MessageDigest.getInstance("SHA-256")
+            file.inputStream().buffered().use { input ->
+                while (true) {
+                    val size = input.read(buffer)
+                    if (size < 0) break
+                    digest.update(buffer, 0, size)
+                }
+            }
+            if (digest.digest().joinToString("") { "%02x".format(it) } != expected) return false
+        }
+        lastVerified = stamps
+        true
+    }
+
+    fun reset(): Boolean = synchronized(importLock) {
+        lastVerified = null
+        File(root, revision).deleteRecursively() && File(root, ".incoming").deleteRecursively()
+    }
 
     fun install(input: InputStream, smokeTest: (File) -> Unit): File = synchronized(importLock) {
         installed()?.let { return it }
@@ -55,6 +88,7 @@ internal class ModelVault(
             val destination = File(root, revision)
             if (destination.exists()) check(destination.deleteRecursively())
             check(payload.renameTo(destination)) { "Could not commit model files" }
+            lastVerified = null
             return destination
         } finally {
             staging.deleteRecursively()

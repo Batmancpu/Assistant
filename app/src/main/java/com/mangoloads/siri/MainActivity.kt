@@ -152,6 +152,28 @@ class MainActivity : Activity() {
             }
         }
         layout.addView(modelButton)
+        layout.addView(Button(this).apply {
+            text = "Reinstall model packs"
+            setOnClickListener {
+                if (!canUseFriday() || workerActive || importing) return@setOnClickListener
+                val dialog = android.app.AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Remove installed model files?")
+                    .setMessage("Keep your downloaded ZIPs. Friday can reinstall them from the Android file picker. Practice history stays on this device.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Remove models") { _, _ ->
+                        if (canUseFriday() && !workerActive && !importing) {
+                            hideConfirmation()
+                            val asrRemoved = vault.reset()
+                            val wakeRemoved = wakeVault.reset()
+                            status.text = if (asrRemoved && wakeRemoved) "Choose the ASR model pack to continue" else "Could not remove all model files"
+                            renderModel()
+                        }
+                    }.create()
+                noticeDialog = dialog
+                dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                dialog.show()
+            }
+        })
         wakeButton = Button(this).apply {
             setOnClickListener {
                 if (!canUseFriday() || importing || workerActive) return@setOnClickListener
@@ -324,6 +346,21 @@ class MainActivity : Activity() {
                     val notice = assets.open("licenses/NOTICE.md").bufferedReader().use { it.readText() }
                     val dialog = android.app.AlertDialog.Builder(this@MainActivity)
                         .setTitle("Source and license notices").setMessage(notice)
+                        .setPositiveButton("Close", null).create()
+                    noticeDialog = dialog
+                    dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    dialog.show()
+                }
+            }
+        })
+        about.addView(Button(this).apply {
+            text = "Device checks"
+            setOnClickListener {
+                if (canUseFriday()) {
+                    val body = assets.open("device-checks.txt").bufferedReader().use { it.readText() }
+                    val dialog = android.app.AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Oppo Reno 10 5G checks")
+                        .setMessage(body)
                         .setPositiveButton("Close", null).create()
                     noticeDialog = dialog
                     dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -608,6 +645,12 @@ class MainActivity : Activity() {
             var pss = 0L
             try {
                 if (callMode(manager)) { gate.suspend(StopReason.MIC_BUSY); outcome = "Microphone busy"; return@Thread }
+                if (!vault.verify(model) || wakeModel != null && !wakeVault.verify(wakeModel)) {
+                    gate.fail(t, StopReason.ENGINE_FAILURE)
+                    outcome = "Model integrity check failed. Reinstall the model packs."
+                    return@Thread
+                }
+                if (!gate.current(t) || !power.enabled) return@Thread
                 val init = SystemClock.elapsedRealtime()
                 val engine = StreamingSpeech(model)
                 speech = engine
@@ -674,13 +717,13 @@ class MainActivity : Activity() {
                             pcm.fill(0); samples.fill(0f); filled = 0
                             continue
                         }
-                        val count = wakeHistory.copyFrom(wake.phraseEndSample, replay)
+                        val count = wakeHistory.copyFrom(wake.retainedSample, replay)
                             ?: error("Wake handoff fell outside retained audio")
                         if (count > 0) engine.accept(replay.copyOf(count))
                         replay.fill(0f)
                         wakeHistory.clear()
-                        detector.close()
                         keyword = null
+                        detector.close()
                         detected = true
                         if (drill != null) {
                             drillResult = true
@@ -778,7 +821,7 @@ class MainActivity : Activity() {
                                 }
                                 s.state == AudioState.ERROR || s.state == AudioState.SUSPENDED -> {
                                     showCard(CardPhase.ERROR, outcome, dismiss = true)
-                                    "Stopped: ${s.reason}"
+                                    outcome
                                 }
                                 else -> {
                                     showCard(CardPhase.RESULT, outcome, dismiss = true)

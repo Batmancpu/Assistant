@@ -7,6 +7,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
 import android.provider.ContactsContract
+import android.provider.Telephony
+import android.telecom.TelecomManager
 import android.text.InputFilter
 import android.view.WindowManager
 import android.view.Gravity
@@ -139,9 +141,24 @@ internal class CommunicationFlow(
     private fun handoff(pending: PendingCommunication) {
         val number = pending.recipient.number
         val intent = when (pending.channel) {
-            CommunicationChannel.DIAL -> Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null))
-            CommunicationChannel.SMS -> Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", number, null))
-                .putExtra("sms_body", pending.draft)
+            CommunicationChannel.DIAL -> {
+                val dialer = activity.getSystemService(TelecomManager::class.java)?.defaultDialerPackage
+                if (dialer.isNullOrBlank()) {
+                    report("No default dialer configured")
+                    return
+                }
+                Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null)).setPackage(dialer)
+            }
+            CommunicationChannel.SMS -> {
+                val sms = Telephony.Sms.getDefaultSmsPackage(activity)
+                if (sms.isNullOrBlank()) {
+                    report("No default text messaging app configured")
+                    return
+                }
+                Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", number, null))
+                    .setPackage(sms)
+                    .putExtra("sms_body", pending.draft)
+            }
             CommunicationChannel.WHATSAPP, CommunicationChannel.WHATSAPP_VIDEO -> {
                 val link = Uri.Builder().scheme("https").authority("wa.me").appendPath(number.drop(1))
                 if (pending.channel.draftRequired) link.appendQueryParameter("text", pending.draft)

@@ -216,10 +216,10 @@ internal class AcousticCalibrationPanel(
                         samples = 0; voiced = 0; quiet = 0; peak = 0f; clipped = 0
                         hits = BooleanArray(detectors.size); active = false
                     }
+                    val reads = PcmReadPolicy(pcm.size)
                     while (!work.cancelled.get() && !done() && SystemClock.elapsedRealtime() < deadline) {
                         if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ||
                             audio.mode != AudioManager.MODE_NORMAL || mic.activeRecordingConfiguration?.isClientSilenced == true) return "Microphone permission or access interrupted"
-                        val reads = PcmReadPolicy(pcm.size)
                         while (!work.cancelled.get()) {
                             if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ||
                                 audio.mode != AudioManager.MODE_NORMAL || mic.activeRecordingConfiguration?.isClientSilenced == true)

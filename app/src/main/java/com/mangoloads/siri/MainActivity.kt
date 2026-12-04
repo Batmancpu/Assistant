@@ -651,7 +651,8 @@ class MainActivity : Activity() {
         val groups = linkedMapOf<String, MutableList<Button>>(
             "Everyday actions" to mutableListOf(), "Voice & feedback" to mutableListOf(),
             "Permissions & connected controls" to mutableListOf(), "Advanced & diagnostics" to mutableListOf())
-        existing.filterIsInstance<Button>().filter { it !== button && it !== powerButton }.forEach { item ->
+        val diagnosticsButton = existing.filterIsInstance<Button>().firstOrNull { it.text.toString() == "Copy privacy-safe diagnostic report" }
+        existing.filterIsInstance<Button>().filter { it !== button && it !== powerButton && it !== diagnosticsButton }.forEach { item ->
             val label = item.text.toString().lowercase()
             val category = when {
                 item === modelButton || label.contains("reinstall") || label.contains("reset") ||
@@ -686,6 +687,7 @@ class MainActivity : Activity() {
             setOnClickListener { setupPrefs.edit().putInt("step", 0).apply(); renderSetup() }
         })
         layout.addView(homePanel)
+        diagnosticsButton?.let { styleAction(it); layout.addView(it) }
         renderSetup()
     }
 

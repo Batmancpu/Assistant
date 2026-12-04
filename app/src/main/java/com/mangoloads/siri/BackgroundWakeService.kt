@@ -35,6 +35,8 @@ class BackgroundWakeService : Service() {
     private val activeRecorder = AtomicReference<AudioRecord?>()
     private val frames = ArrayBlockingQueue<Frame>(100)
     private var worker: Thread? = null
+    @Volatile private var actionSession: String? = null
+    @Volatile private var lastEvent = "Awaiting wake phrase"
     private val report by lazy { WakeRuntimeReport(this) }
     private val audio by lazy { requireNotNull(getSystemService(AudioManager::class.java)) }
     private val thermal by lazy { requireNotNull(getSystemService(PowerManager::class.java)) }
@@ -54,13 +56,14 @@ class BackgroundWakeService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (worker != null) return START_NOT_STICKY
         if (intent?.action != START ||
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ||
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             stopSelf()
             return START_NOT_STICKY
         }
+        actionSession = intent.getStringExtra("action-session")
+        if (worker != null) return START_NOT_STICKY
         val notifications = requireNotNull(getSystemService(NotificationManager::class.java))
         notifications.createNotificationChannel(NotificationChannel(CHANNEL, "Friday wake trial", NotificationManager.IMPORTANCE_LOW))
         if (!notifications.areNotificationsEnabled() ||
@@ -112,7 +115,7 @@ class BackgroundWakeService : Service() {
     private fun listen(wake: File, asr: File) {
         val detector = StreamingKeyword(wake, WakeCalibrationStore(this).threshold())
         val minimum = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        var history = PcmRing(16_000)
+        var history = PcmRing(48_000)
         var reader: Thread? = null
         var recorder: AudioRecord? = null
         try {
@@ -130,26 +133,47 @@ class BackgroundWakeService : Service() {
             publish("Listening for Hey Friday")
             reader = Thread({ capture(mic) }, "friday-wake-capture").also { it.start() }
             var streamOrigin = -1L
+            var heartbeat = SystemClock.elapsedRealtime()
             while (!stop.get()) {
                 val frame = frames.poll(150, TimeUnit.MILLISECONDS) ?: continue
                 try {
                     if (streamOrigin < 0) streamOrigin = frame.firstSample
+                    countFrame(frame)
                     history.append(frame.data)
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - heartbeat >= 10_000) {
+                        report.estimatedQueueMillis = frames.size * 20L
+                        report.write(WakeTrialState.LISTENING)
+                        heartbeat = now
+                    }
                     val hit = detector.accept(frame.data, frame.firstSample - streamOrigin) ?: continue
+                    val session = actionSession
                     report.detections++
                     report.estimatedQueueMillis = frames.size * 20L
                     report.write(WakeTrialState.DETECTED)
-                    val unlocked = getSystemService(KeyguardManager::class.java)?.isDeviceLocked == false
-                    if (unlocked) {
-                        val received = commandTrial(asr, history, hit.retainedSample)
+                    lastEvent = "Wake detected"
+                    publish("Wake detected — listening")
+                    if (unlockedInteractive()) {
+                        val result = commandTrial(asr, history, hit, frame.firstSample + frame.data.size)
                         if (stop.get()) break
-                        if (received) report.previews++
-                        report.write(if (received) WakeTrialState.PREVIEW else WakeTrialState.REJECTED)
-                        publish(if (received) "Wake command preview received" else "Wake command not validated")
-                    }
+                        if (result != null) report.previews++
+                        val direct = result?.direct
+                        val requested = direct != null && session != null && session == actionSession &&
+                            !stop.get() && !discontinuity.get() && unlockedInteractive() &&
+                            audio.mode == AudioManager.MODE_NORMAL && frames.size <= 25 &&
+                            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
+                            sendAction(direct, session)
+                        if (requested) report.actionRequests++
+                        lastEvent = when {
+                            requested -> "Command passed to device controls"
+                            result != null -> "Recognized; direct action not validated or not enabled"
+                            else -> "Wake heard; command not validated"
+                        }
+                        report.write(if (requested) WakeTrialState.ACTION_REQUESTED else if (result != null) WakeTrialState.PREVIEW else WakeTrialState.REJECTED)
+                    } else lastEvent = "Wake heard; phone locked"
                     history.clear()
-                    detector.reset()
-                    history = PcmRing(16_000)
+                    detector.nextUtterance()
+                    history = PcmRing(48_000)
                     streamOrigin = -1L
                     publish("Listening for Hey Friday")
                 } finally {
@@ -199,9 +223,23 @@ class BackgroundWakeService : Service() {
         }
     }
 
-    private fun commandTrial(asr: File, history: PcmRing, onset: Long): Boolean {
-        val retained = FloatArray(16_000)
-        val count = history.copyFrom(onset, retained) ?: return false
+    private fun unlockedInteractive(): Boolean {
+        val lock = getSystemService(KeyguardManager::class.java) ?: return false
+        return !lock.isDeviceLocked && !lock.isKeyguardLocked && thermal.isInteractive
+    }
+
+    private fun countFrame(frame: Frame) {
+        report.frames++
+        if (frame.data.any { abs(it) >= 0.012f }) report.nonQuietFrames++
+    }
+
+    private data class TrialResult(val direct: WakeTrialCommand?)
+
+    private fun commandTrial(asr: File, history: PcmRing, hit: WakeDetection, nextSample: Long): TrialResult? {
+        val fullStart = hit.phraseStartSample?.takeIf { it in history.firstSample..history.endSample }
+        val onset = fullStart?.let { maxOf(history.firstSample, it - 3200L) } ?: hit.retainedSample
+        val retained = FloatArray(48_000)
+        val count = history.copyFrom(onset, retained) ?: return null
         return try {
             StreamingSpeech(asr).use { engine ->
                 if (count > 0) {
@@ -210,31 +248,52 @@ class BackgroundWakeService : Service() {
                 }
                 val gate = SemanticEndpointer()
                 val deadline = SystemClock.elapsedRealtime() + 10_000
-                while (!stop.get() && SystemClock.elapsedRealtime() < deadline &&
-                    getSystemService(KeyguardManager::class.java)?.isDeviceLocked == false) {
+                var expected = nextSample
+                var prepareFrames = 0
+                while (!stop.get() && SystemClock.elapsedRealtime() < deadline && unlockedInteractive()) {
                     val frame = frames.poll(150, TimeUnit.MILLISECONDS) ?: continue
                     try {
+                        if (frame.firstSample != expected) {
+                            discontinuity.set(true); end("Audio continuity lost", WakeTrialState.LOST); return null
+                        }
+                        expected += frame.data.size
+                        countFrame(frame)
                         engine.accept(frame.data)
                         gate.frame(frame.data.maxOf { abs(it) })
-                        if (frame.firstSample % 1600L == 0L) gate.prepare(WakeTail.command(engine.text()), 100)
-                        if (gate.mayFinish(engine.endpoint())) {
-                            return NativeCommandParser.parse(WakeTail.command(engine.text())) != null
+                        if (++prepareFrames % 5 == 0) {
+                            val raw = engine.text()
+                            gate.prepare(WakeTrialCommand.fullCommand(raw) ?: WakeTail.command(raw), 100)
+                        }
+                        val endpoint = engine.endpoint()
+                        if (gate.mayFinish(endpoint)) {
+                            val raw = engine.text()
+                            val full = WakeTrialCommand.fullCommand(raw)
+                            val parsed = gate.stableFinal(full ?: WakeTail.command(raw), endpoint)
+                                ?: return null
+                            return TrialResult(if (fullStart != null && full != null) WakeTrialCommand.from(parsed) else null)
                         }
                     } finally {
                         frame.data.fill(0f)
                     }
                 }
-                false
+                null
             }
         } finally {
             retained.fill(0f)
         }
     }
 
+    private fun sendAction(command: WakeTrialCommand, session: String): Boolean = try {
+        sendBroadcast(Intent(this, WakeActionReceiver::class.java).setAction(WakeActionReceiver.ACTION)
+            .putExtra("kind", command.kind).putExtra("value", command.value)
+            .putExtra("session", session).putExtra("issued", SystemClock.elapsedRealtime()))
+        true
+    } catch (_: RuntimeException) { false }
+
     private fun notification(title: String) = Notification.Builder(this, CHANNEL)
         .setSmallIcon(R.drawable.ic_friday_notification)
         .setContentTitle(title)
-        .setContentText("Friday · background wake trial")
+        .setContentText(lastEvent)
         .setVisibility(Notification.VISIBILITY_PRIVATE)
         .setOnlyAlertOnce(true)
         .setOngoing(true)

@@ -55,7 +55,7 @@ $actionRequests
 }
 
 internal enum class WakeTrialState(val label: String) {
-    PREPARING("preparing microphone"), LISTENING("KWS capture started"), DETECTED("wake detected"),
+    RECOVERING("recreating disconnected microphone"), PREPARING("preparing microphone"), LISTENING("KWS capture started"), DETECTED("wake detected"),
     PREVIEW("command preview validated"), ACTION_REQUESTED("bounded action requested"), REJECTED("command preview rejected"),
     BUSY("microphone unavailable"), LIMITED("thermal or memory pressure"), LOST("audio continuity lost"), STOPPED("stopped")
 }

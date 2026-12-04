@@ -40,6 +40,12 @@ class StreamingSpeech(model: File) : StreamingAsr {
         lastObserved = value
         return value
     }
+    /** Flush only a finished training utterance, never live command authority. */
+    fun finishTrainingInput() {
+        check(!closed)
+        stream.inputFinished()
+        while (recognizer.isReady(stream)) { recognizer.decode(stream); decodedSteps++ }
+    }
     override fun endpoint(): Boolean { check(!closed); return recognizer.isEndpoint(stream) }
     /** Fresh utterance stream, same loaded recognizer; no second model initialization. */
     fun nextUtterance() {

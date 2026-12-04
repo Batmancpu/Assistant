@@ -16,7 +16,7 @@ internal enum class TraceEvent(val fields: String) {
     SETUP("step,assistantActive,micGranted,modelsReady"), ROLE_ROUTE("route"), ROLE_RETURN("roleHeld,active"),
     PERMISSION_REQUEST("requestCode,count"), PERMISSION_RETURN("requestCode,matched,granted"),
     START(""), START_BLOCKED("visible,enabled,thermalLimited,busy,micGranted"),
-    STOP_REQUEST(""), LEASE("acquired"), MODEL_CHECK("passed"), MODEL_INIT("ms"),
+    STOP_REQUEST(""), SERVICE_START(""), STOP_REASON("code"), THERMAL("status"), LEASE("acquired"), MODEL_CHECK("passed"), MODEL_INIT("ms"),
     MIC_READY("bufferBytes,source,silenced"), MIC_SILENCED(""), AUDIO_MODE("mode"),
     AUDIO_READ_ERROR("code"), AUDIO_SUMMARY("samples,nonQuietFrames,peakPermille,partialReads,emptyReads"),
     ENDPOINT("nativeEndpoint,quietMs,stableMs,hasText,hasCandidate,decision"),
@@ -26,7 +26,7 @@ internal enum class TraceEvent(val fields: String) {
     FINISH("reason,samples,initMs,decodeMs,pssKiB"), ERROR("category,stage"),
     TRAIN_START("liveCheck,thresholdHundredths"), TRAIN_SAMPLE("attempt,positive,wakeHit,asrMatch,quality,accepted,candidateHitMask"),
     TRAIN_FINISH("attempts,collected,wakeHits,misses,frames,quietFrames,completed"),
-    ACTION_REQUEST(""), ACTION_AUTH("accepted"), ACTION_RESULT("outcome"), POWER("enabled,persisted"),
+    ACTION_REQUEST(""), ACTION_AUTH("accepted"), ACTION_RESULT("outcome"), ACTION_BLOCK("reason"), POWER("enabled,persisted"),
     ASSISTANT_SHOW("systemGesture"), ASSISTANT_LAUNCH("accepted"), ASSISTANT_FOCUS("fresh")
 }
 internal object TraceFormat {
@@ -37,6 +37,21 @@ internal object TraceFormat {
         return elapsed.coerceAtLeast(0).toString() + " " + source.name + " " + event.name +
             names.zip(values.toList()).joinToString("") { (name, value) -> " $name=$value" } + "\n"
     }
+    fun sanitized(history: String): String = history.lineSequence().filter { line ->
+        val parts = line.split(' ')
+        if (parts.size < 3 || parts[0].toLongOrNull()?.let { it >= 0 } != true) false
+        else {
+            val source = TraceSource.entries.firstOrNull { it.name == parts[1] }
+            val event = TraceEvent.entries.firstOrNull { it.name == parts[2] }
+            if (source == null || event == null) false else {
+                val names = if (event.fields.isEmpty()) emptyList() else event.fields.split(',')
+                parts.size == names.size + 3 && names.indices.all { i ->
+                    val pair = parts[i + 3].split('=', limit = 2)
+                    pair.size == 2 && pair[0] == names[i] && pair[1].toLongOrNull() != null
+                }
+            }
+        }
+    }.joinToString("\n")
     fun retain(old: String, next: String): String {
         val joined = old + next
         if (joined.length <= MAX_BYTES) return joined
@@ -96,13 +111,18 @@ internal object FridayTrace {
             val history = try {
                 locked(app) { file ->
                     if (!file.exists()) "No events recorded yet."
-                    else if (file.length() <= TraceFormat.MAX_BYTES) file.readText(Charsets.US_ASCII)
+                    else if (file.length() <= TraceFormat.MAX_BYTES) TraceFormat.sanitized(file.readText(Charsets.US_ASCII))
                     else "Journal exceeded bound; unavailable."
                 }
             } catch (_: Exception) { "Journal unavailable." }
+            val exitHistory = try {
+                app.getSystemService(android.app.ActivityManager::class.java)?.getHistoricalProcessExitReasons(null, 0, 8)
+                    ?.joinToString("\n") { exit -> "reason=${exit.reason} status=${exit.status} importance=${exit.importance} pssKiB=${exit.pss} rssKiB=${exit.rss} ageMs=${(System.currentTimeMillis() - exit.timestamp).coerceAtLeast(0)}" }
+                    ?: "Unavailable"
+            } catch (_: Exception) { "Unavailable" }
             result("Friday event history v1 (elapsed ms since boot; may reset on reboot)\n" +
                 "Only technical categories and counts. Dropped events in exporting process: ${dropped.get()}\n" +
-                history)
+                history + "\n\nRecent Android process exits (app only; no trace files or descriptions)\n" + exitHistory)
         }
         // Submit behind already queued events; never silently drop an export.
         try {

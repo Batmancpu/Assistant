@@ -1195,8 +1195,8 @@ class MainActivity : Activity() {
             var speech: StreamingAsr? = null
             val endpointer = SemanticEndpointer()
             var keyword: KeywordDetector? = null
-            val wakeHistory = if (wakeTest) PcmRing(16_000) else null
-            val replay = if (wakeTest) FloatArray(16_000) else null
+            val wakeHistory = if (wakeTest) PcmRing(WakeCaptureWindow.SAMPLES) else null
+            val replay = if (wakeTest) FloatArray(WakeCaptureWindow.SAMPLES) else null
             var detected = false
             var peak = 0
             var clipped = 0
@@ -1287,9 +1287,14 @@ class MainActivity : Activity() {
                             pcm.fill(0); samples.fill(0f); filled = 0
                             continue
                         }
-                        val count = wakeHistory.copyFrom(wake.retainedSample, replay)
+                        val onset = WakeCaptureWindow.retainedStart(wake, wakeHistory)
                             ?: error("Wake handoff fell outside retained audio")
-                        if (count > 0) engine.accept(replay.copyOf(count))
+                        val count = wakeHistory.copyFrom(onset, replay)
+                            ?: error("Wake handoff fell outside retained audio")
+                        if (count > 0) {
+                            val seed = replay.copyOf(count)
+                            try { engine.accept(seed) } finally { seed.fill(0f) }
+                        }
                         replay.fill(0f)
                         wakeHistory.clear()
                         keyword = null

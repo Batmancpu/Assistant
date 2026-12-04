@@ -61,6 +61,17 @@ jobs:
           if [[ "$MODEL_PACK" == Friday-KWS-* ]]; then bash scripts/prepare-kws-pack.sh; fi
       - name: Prepare pinned offline installation payload
         run: bash scripts/prepare-bootstrap-models.sh
+      - name: Decode positive and negative synthetic speech with pinned production models
+        run: |
+          set -euo pipefail
+          source release.properties
+          if [[ "$BOOTSTRAP_MODELS" == 1 ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq flite espeak-ng
+            python3 -m venv "$RUNNER_TEMP/friday-acoustic"
+            "$RUNNER_TEMP/friday-acoustic/bin/pip" install --only-binary=:all: sherpa-onnx==2.0.3 numpy==2.2.6
+            "$RUNNER_TEMP/friday-acoustic/bin/python" scripts/check-acoustic-models.py
+          fi
       - name: Generate original feedback cues
         run: python3 scripts/prepare-feedback.py
       - name: Test and compile

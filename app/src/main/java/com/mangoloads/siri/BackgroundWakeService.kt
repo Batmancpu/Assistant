@@ -31,6 +31,8 @@ import kotlin.math.abs
 class BackgroundWakeService : Service() {
     private val stop = AtomicBoolean(false)
     private val discontinuity = AtomicBoolean(false)
+    private val deadRecorder = AtomicBoolean(false)
+    private val captureEnding = AtomicBoolean(false)
     private val terminal = AtomicReference(WakeTrialState.STOPPED)
     private val activeRecorder = AtomicReference<AudioRecord?>()
     private val frames = ArrayBlockingQueue<Frame>(100)
@@ -100,6 +102,24 @@ class BackgroundWakeService : Service() {
                 val wake = models.wake.installed()?.takeIf(models.wake::verify) ?: error("Wake model unavailable")
                 val asr = models.asr.installed()?.takeIf(models.asr::verify) ?: error("Speech model unavailable")
                 listen(wake, asr)
+                // One recovery only for a dead native recorder. Discard all old
+                // samples, streams and pending command evidence before reopening.
+                if (deadRecorder.get() && !stop.get() && !discontinuity.get() &&
+                    audio.mode == AudioManager.MODE_NORMAL &&
+                    thermal.currentThermalStatus < PowerManager.THERMAL_STATUS_SEVERE &&
+                    checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    report.discontinuities++
+                    report.write(WakeTrialState.RECOVERING)
+                    publish("Reconnecting microphone")
+                    Thread.sleep(200)
+                    if (!stop.get() && audio.mode == AudioManager.MODE_NORMAL &&
+                        thermal.currentThermalStatus < PowerManager.THERMAL_STATUS_SEVERE &&
+                        checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        deadRecorder.set(false)
+                        listen(wake, asr)
+                    }
+                }
+                if (deadRecorder.get() && !stop.get()) end("Microphone disconnected — restart Friday", WakeTrialState.BUSY)
             }
         } catch (_: Exception) {
             if (!stop.get()) end("Wake trial stopped")
@@ -113,6 +133,7 @@ class BackgroundWakeService : Service() {
     }
 
     private fun listen(wake: File, asr: File) {
+        captureEnding.set(false)
         val detector = StreamingKeyword(wake, WakeCalibrationStore(this).threshold())
         val minimum = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         var history = PcmRing(WakeCaptureWindow.SAMPLES)
@@ -134,7 +155,7 @@ class BackgroundWakeService : Service() {
             reader = Thread({ capture(mic) }, "friday-wake-capture").also { it.start() }
             var streamOrigin = -1L
             var heartbeat = SystemClock.elapsedRealtime()
-            while (!stop.get()) {
+            while (!stop.get() && !deadRecorder.get()) {
                 val frame = frames.poll(150, TimeUnit.MILLISECONDS) ?: continue
                 try {
                     if (streamOrigin < 0) streamOrigin = frame.firstSample
@@ -160,11 +181,11 @@ class BackgroundWakeService : Service() {
                     publish("Wake detected — listening")
                     if (unlockedInteractive()) {
                         val result = commandTrial(asr, history, hit, frame.firstSample + frame.data.size)
-                        if (stop.get()) break
+                        if (stop.get() || deadRecorder.get()) break
                         if (result != null) report.previews++
                         val direct = result?.direct
                         val requested = direct != null && session != null && session == actionSession &&
-                            !stop.get() && !discontinuity.get() && unlockedInteractive() &&
+                            !stop.get() && !deadRecorder.get() && !discontinuity.get() && unlockedInteractive() &&
                             audio.mode == AudioManager.MODE_NORMAL && frames.size <= 25 &&
                             checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
                             sendAction(direct, session)
@@ -186,9 +207,10 @@ class BackgroundWakeService : Service() {
                 }
             }
         } finally {
-            stop.set(true)
+            captureEnding.set(true)
             haltRecorder()
             reader?.join(1000)
+            if (reader?.isAlive == true) stop.set(true)
             try { recorder?.unregisterAudioRecordingCallback(recordListener) } catch (_: RuntimeException) { }
             try { recorder?.release() } finally { detector.close() }
             history.clear()
@@ -200,19 +222,29 @@ class BackgroundWakeService : Service() {
     private fun capture(mic: AudioRecord) {
         val pcm = ShortArray(320)
         var sequence = 0L
-        var used = 0
+        val reads = PcmReadPolicy(pcm.size)
         try {
-            while (!stop.get()) {
-                val size = mic.read(pcm, used, pcm.size - used, AudioRecord.READ_BLOCKING)
-                if (size <= 0) {
-                    if (!stop.get()) end("Microphone unavailable")
-                    break
+            while (!stop.get() && !captureEnding.get()) {
+                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    end("Microphone permission revoked", WakeTrialState.BUSY); break
                 }
-                used += size
-                if (used == pcm.size) {
+                val size = mic.read(pcm, reads.filled, pcm.size - reads.filled, AudioRecord.READ_BLOCKING)
+                when (reads.accept(size)) {
+                    PcmReadPolicy.Result.MORE -> continue
+                    PcmReadPolicy.Result.WAIT -> { Thread.sleep(8); continue }
+                    PcmReadPolicy.Result.DEAD -> {
+                        if (!stop.get() && !captureEnding.get()) deadRecorder.set(true)
+                        break
+                    }
+                    PcmReadPolicy.Result.STALLED, PcmReadPolicy.Result.ERROR -> {
+                        if (!stop.get() && !captureEnding.get()) end("Microphone unavailable", WakeTrialState.BUSY)
+                        break
+                    }
+                    PcmReadPolicy.Result.FRAME -> Unit
+                }
+                if (!stop.get() && !captureEnding.get()) {
                     val frame = Frame(sequence, FloatArray(pcm.size) { pcm[it] / 32768f })
                     sequence += pcm.size
-                    used = 0
                     if (!frames.offer(frame)) {
                         frame.data.fill(0f)
                         discontinuity.set(true)
@@ -222,7 +254,7 @@ class BackgroundWakeService : Service() {
                 }
             }
         } catch (_: RuntimeException) {
-            if (!stop.get()) end("Audio capture stopped")
+            if (!stop.get() && !captureEnding.get()) end("Audio capture stopped")
         } finally {
             pcm.fill(0)
         }
@@ -256,7 +288,7 @@ class BackgroundWakeService : Service() {
                 val deadline = SystemClock.elapsedRealtime() + 10_000
                 var expected = nextSample
                 var prepareFrames = 0
-                while (!stop.get() && SystemClock.elapsedRealtime() < deadline && unlockedInteractive()) {
+                while (!stop.get() && !deadRecorder.get() && SystemClock.elapsedRealtime() < deadline && unlockedInteractive()) {
                     val frame = frames.poll(150, TimeUnit.MILLISECONDS) ?: continue
                     try {
                         if (frame.firstSample != expected) {

@@ -13,7 +13,8 @@ import java.util.Locale
 internal class NativeControls(private val activity: Activity) {
     fun request(command: NativeCommand): String {
         val target = when (command) {
-            is NativeCommand.Communication, is NativeCommand.Cancel, is NativeCommand.Calculation -> null
+            is NativeCommand.Communication, is NativeCommand.Cancel, is NativeCommand.Calculation,
+            is NativeCommand.Timer, is NativeCommand.TimerEdit -> null
             is NativeCommand.Launch -> resolveLauncher(command.app)
             is NativeCommand.OpenSettings -> Intent(when (command.destination) {
                 SettingsPage.MAIN -> Settings.ACTION_SETTINGS
@@ -21,9 +22,6 @@ internal class NativeControls(private val activity: Activity) {
                 SettingsPage.WIFI -> Settings.ACTION_WIFI_SETTINGS
                 SettingsPage.BLUETOOTH -> Settings.ACTION_BLUETOOTH_SETTINGS
             })
-            is NativeCommand.Timer -> Intent(AlarmClock.ACTION_SET_TIMER)
-                .putExtra(AlarmClock.EXTRA_LENGTH, command.seconds)
-                .putExtra(AlarmClock.EXTRA_SKIP_UI, false)
             is NativeCommand.Alarm -> Intent(AlarmClock.ACTION_SET_ALARM)
                 .putExtra(AlarmClock.EXTRA_HOUR, command.hour)
                 .putExtra(AlarmClock.EXTRA_MINUTES, command.minute)

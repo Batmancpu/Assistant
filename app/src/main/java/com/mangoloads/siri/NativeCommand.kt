@@ -16,7 +16,10 @@ sealed interface NativeCommand {
         override val label = "Open ${destination.label}"
     }
     data class Timer(val seconds: Int) : NativeCommand {
-        override val label = "Open a ${seconds}-second timer in Clock"
+        override val label = "Start a ${seconds}-second timer"
+    }
+    data class TimerEdit(val action: TimerChange, val seconds: Int = 0) : NativeCommand {
+        override val label = "Change selected timer"
     }
     data class Alarm(val hour: Int, val minute: Int) : NativeCommand {
         override val label = "Open an alarm for %02d:%02d in Clock".format(Locale.ROOT, hour, minute)
@@ -42,6 +45,9 @@ internal object NativeCommandParser {
         if (raw.length > 120) return null
         val text = raw.lowercase(Locale.ROOT).trim().trimEnd('.', '!', '?').replace(Regex("\\s+"), " ")
         when (text) {
+            "pause timer" -> return NativeCommand.TimerEdit(TimerChange.PAUSE)
+            "resume timer" -> return NativeCommand.TimerEdit(TimerChange.RESUME)
+            "cancel timer" -> return NativeCommand.TimerEdit(TimerChange.CANCEL)
             "cancel", "cancel that", "never mind", "stop" -> return NativeCommand.Cancel
             "prepare a call" -> return NativeCommand.Communication(CommunicationChannel.DIAL)
             "prepare a text" -> return NativeCommand.Communication(CommunicationChannel.SMS)
@@ -59,6 +65,11 @@ internal object NativeCommandParser {
             return parseTimer("set a timer for " + correction[1].removePrefix("make it "))
         }
         parseTimer(text)?.let { return it }
+        for ((prefix, change) in listOf("make it " to TimerChange.REPLACE, "add " to TimerChange.ADD, "subtract " to TimerChange.SUBTRACT)) {
+            if (text.startsWith(prefix)) {
+                return parseTimer("set a timer for " + text.removePrefix(prefix))?.let { NativeCommand.TimerEdit(change, it.seconds) }
+            }
+        }
         OfflineMath.evaluate(text)?.let { return NativeCommand.Calculation(it.expression, it.result) }
         alarm.matchEntire(text)?.let {
             val hour = number(it.groupValues[1]) ?: return null

@@ -49,6 +49,8 @@ class MainActivity : Activity() {
     private val communications by lazy {
         CommunicationFlow(this, { canUseFriday() && power.enabled && !thermallyLimited }) { status.text = it }
     }
+    private val reminders by lazy { ReminderPanel(this, ::canUseFriday) { status.text = it } }
+    private val timers by lazy { TimerPanel(this, ::canUseFriday) { status.text = it } }
     private val controls by lazy { NativeControls(this) }
     private lateinit var cameraActivation: ManualActivationView
     private val power by lazy { FridayPower(this) }
@@ -213,6 +215,10 @@ class MainActivity : Activity() {
             }
         }
         layout.addView(powerButton)
+        layout.addView(Button(this).apply {
+            text = "Friday timers"
+            setOnClickListener { if (canUseFriday()) timers.show() }
+        })
         practiceButton = Button(this).apply {
             text = "Practice a command"
             setOnClickListener {
@@ -261,6 +267,26 @@ class MainActivity : Activity() {
             }
         })
         layout.addView(Button(this).apply {
+            text = "Friday reminders"
+            setOnClickListener { if (canUseFriday()) reminders.show() }
+        })
+        layout.addView(Button(this).apply {
+            text = "Timer and reminder alerts"
+            setOnClickListener {
+                if (!canUseFriday()) return@setOnClickListener
+                if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 107)
+                } else {
+                    try {
+                        startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                            Uri.parse("package:$packageName")))
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        status.text = "Exact timing settings unavailable"
+                    }
+                }
+            }
+        })
+        layout.addView(Button(this).apply {
             text = "Set default assistant"
             setOnClickListener {
                 if (!canUseFriday()) return@setOnClickListener
@@ -279,7 +305,12 @@ class MainActivity : Activity() {
                 val command = confirmation.consume(SystemClock.elapsedRealtime(), canUseFriday() && power.enabled && !thermallyLimited, gate::current)
                 hideConfirmation()
                 if (command != null) {
-                    if (command is NativeCommand.Communication) {
+                    if (command is NativeCommand.Timer || command is NativeCommand.TimerEdit) {
+                        val outcome = if (command is NativeCommand.Timer) timers.create(command.seconds)
+                            else timers.apply(command as NativeCommand.TimerEdit)
+                        status.text = outcome
+                        showCard(CardPhase.RESULT, outcome, dismiss = true)
+                    } else if (command is NativeCommand.Communication) {
                         communications.pick(command.channel)
                     } else {
                         val outcome = controls.request(command)
@@ -613,6 +644,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         visible = true
+        timers.resume()
         powerChanged()
     }
 
@@ -631,6 +663,8 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        timers.pause()
+        reminders.pause()
         communications.pause()
         hideConfirmation()
         visible = false

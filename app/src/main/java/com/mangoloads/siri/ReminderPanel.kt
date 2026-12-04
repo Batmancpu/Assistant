@@ -1,0 +1,78 @@
+package com.mangoloads.siri
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.view.WindowManager
+import android.widget.EditText
+import android.widget.LinearLayout
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.util.UUID
+
+internal class ReminderPanel(private val activity: Activity, private val allowed: () -> Boolean,
+    private val report: (String) -> Unit) {
+    private val store = ReminderStore(activity)
+    private var open: AlertDialog? = null
+
+    fun show() {
+        if (!allowed()) return
+        try {
+            val reminders = store.read().sortedBy { it.at }
+            val labels = listOf("New reminder") + reminders.map {
+                "${ReminderInput.formatter.format(it.at)} · ${it.label}" + if (it.notified) " · Due" else ""
+            }
+            display(AlertDialog.Builder(activity).setTitle("Friday reminders")
+                .setItems(labels.toTypedArray()) { _, index ->
+                    if (allowed()) if (index == 0) edit(null) else edit(reminders[index - 1])
+                }.setNegativeButton("Close", null).create())
+        } catch (_: Exception) {
+            report("Reminder history unavailable")
+        }
+    }
+
+    private fun edit(item: FridayReminder?) {
+        val fields = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        val label = EditText(activity).apply {
+            hint = "Reminder"
+            filters = arrayOf(android.text.InputFilter.LengthFilter(240))
+            isSaveEnabled = false
+            setText(item?.label.orEmpty())
+        }
+        val date = EditText(activity).apply {
+            hint = "YYYY-MM-DD HH:MM"
+            isSaveEnabled = false
+            setText(ReminderInput.formatter.format(item?.at ?: LocalDateTime.now().plusHours(1)))
+        }
+        fields.addView(label)
+        fields.addView(date)
+        val dialog = AlertDialog.Builder(activity).setTitle(if (item == null) "New reminder" else "Edit reminder")
+            .setView(fields).setNegativeButton("Cancel", null)
+            .setPositiveButton("Save") { _, _ ->
+                if (allowed()) {
+                    val value = ReminderInput.parse(item?.id ?: UUID.randomUUID().toString(), date.text.toString(),
+                        label.text.toString(), ZoneId.systemDefault())
+                    report(safely {
+                        if (value != null && store.save(value)) "Reminder saved" else "Choose a valid future date, time and reminder"
+                    })
+                }
+            }
+        if (item != null) dialog.setNeutralButton("Remove") { _, _ ->
+            if (allowed()) report(safely { if (store.remove(item.id) != null) "Reminder removed" else "Reminder unavailable" })
+        }
+        display(dialog.create())
+    }
+
+    private fun display(dialog: AlertDialog) {
+        open?.dismiss()
+        open = dialog
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        dialog.show()
+    }
+
+    fun pause() {
+        open?.dismiss()
+        open = null
+    }
+
+    private fun safely(block: () -> String): String = try { block() } catch (_: Exception) { "Reminder storage or scheduling unavailable" }
+}

@@ -8,6 +8,8 @@ app = manifest.find("application")
 assert app is not None and app.get(android + "allowBackup") == "false"
 expected = {
     ("service", "BackgroundWakeService"): ("", ":wake"),
+    ("receiver", "FridayReminderReceiver"): ("", ""),
+    ("receiver", "FridayTimerReceiver"): ("", ""),
     ("receiver", "StopWakeReceiver"): ("", ""),
     ("activity", "MainActivity"): ("", ""),
     ("service", "FridayTileService"): ("android.permission.BIND_QUICK_SETTINGS_TILE", ""),
@@ -20,7 +22,7 @@ for node in app:
     if node.tag not in {"activity", "activity-alias", "provider", "receiver", "service"}:
         continue
     name = node.attrib[android + "name"].removeprefix(package + ".").removeprefix(".")
-    private = name in {"BackgroundWakeService", "StopWakeReceiver"}
+    private = name in {"BackgroundWakeService", "StopWakeReceiver", "FridayTimerReceiver", "FridayReminderReceiver"}
     assert node.attrib[android + "exported"] == ("false" if private else "true"), name
     if name == "BackgroundWakeService":
         kind = node.attrib[android + "foregroundServiceType"]

@@ -55,6 +55,18 @@ internal class StreamingKeyword(model: File, threshold: Float = WakeThresholds.B
             android.os.SystemClock.elapsedRealtimeNanos(), captureEndSample = end)
     }
 
+    /** Training-only end-of-input flush. No capture-coordinate or execution evidence. */
+    fun finishTrainingInput(): Boolean {
+        check(!closed)
+        if (hitPending) return true
+        stream.inputFinished()
+        val matched = KeywordDecodeLoop.firstHit(
+            { spotter.isReady(stream) }, { spotter.decode(stream); decodedSteps++ },
+            { spotter.getResult(stream).keyword.also { if (it.isNotEmpty()) nonEmptyLabels++ } }, WakeConfig.RESULT_LABEL)
+        if (matched) { hits++; hitPending = true }
+        return matched
+    }
+
     override fun reset() {
         check(!closed)
         spotter.reset(stream)

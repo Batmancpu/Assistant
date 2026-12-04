@@ -1,6 +1,6 @@
 package com.mangoloads.siri
 
-import android.app.Activity
+import android.content.Context
 import android.content.ComponentName
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
@@ -14,6 +14,7 @@ import android.service.notification.NotificationListenerService
 enum class DeviceControl(val label: String) {
     MEDIA_PLAY("Resume media"), MEDIA_PAUSE("Pause media"), MEDIA_NEXT("Next track"), MEDIA_PREVIOUS("Previous track"),
     VOLUME_UP("Raise media volume"), VOLUME_DOWN("Lower media volume"), LOUDER("Raise selected audio"), QUIETER("Lower selected audio"), BRIGHTNESS("Set brightness"),
+    BRIGHTNESS_UP("Increase brightness"), BRIGHTNESS_DOWN("Decrease brightness"),
     TORCH_ON("Turn on flashlight"), TORCH_OFF("Turn off flashlight"),
     ROTATION_ON("Enable auto-rotate"), ROTATION_OFF("Disable auto-rotate"),
     RINGER_NORMAL("Set normal ringer"), RINGER_VIBRATE("Set vibrate ringer")
@@ -22,7 +23,7 @@ enum class DeviceControl(val label: String) {
 /** Android notification access is optional. This service does not inspect notification data. */
 class FridayMediaSessionAccess : NotificationListenerService()
 
-internal class HardwareActions(private val activity: Activity) {
+internal class HardwareActions(private val activity: Context) {
     private var volumeContextUntil = 0L
     fun clearContext() { volumeContextUntil = 0L }
 
@@ -36,6 +37,8 @@ internal class HardwareActions(private val activity: Activity) {
                 else volume(if (command.control == DeviceControl.LOUDER) DeviceControl.VOLUME_UP else DeviceControl.VOLUME_DOWN)
             }
             DeviceControl.BRIGHTNESS -> brightness(command.amount)
+            DeviceControl.BRIGHTNESS_UP -> relativeBrightness(10)
+            DeviceControl.BRIGHTNESS_DOWN -> relativeBrightness(-10)
             DeviceControl.TORCH_ON, DeviceControl.TORCH_OFF -> torch(command.control == DeviceControl.TORCH_ON)
             DeviceControl.ROTATION_ON, DeviceControl.ROTATION_OFF -> setting(
                 Settings.System.ACCELEROMETER_ROTATION, if (command.control == DeviceControl.ROTATION_ON) 1 else 0)
@@ -68,6 +71,19 @@ internal class HardwareActions(private val activity: Activity) {
         if (audio.getStreamVolume(stream) != next) return "Media volume request unverified"
         volumeContextUntil = SystemClock.elapsedRealtime() + 90_000L
         return "Media volume $next of $maximum"
+    }
+
+    private fun relativeBrightness(delta: Int): String {
+        if (!Settings.System.canWrite(activity)) return "Allow Modify system settings before changing brightness"
+        val resolver = activity.contentResolver
+        if (Settings.System.getInt(resolver, Settings.System.SCREEN_BRIGHTNESS_MODE, -1) != Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
+            return "Android is managing brightness. Turn off adaptive brightness to use this control."
+        val current = Settings.System.getInt(resolver, Settings.System.SCREEN_BRIGHTNESS, -1)
+        if (current !in 0..255) return "Current brightness unavailable"
+        val percent = ((current * 100 + 127) / 255 + delta).coerceIn(10, 100)
+        val target = percent * 255 / 100
+        if (target == current) return "Brightness already at Friday's limit"
+        return brightness(percent)
     }
 
     private fun brightness(percent: Int): String {

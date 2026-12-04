@@ -48,6 +48,10 @@ internal object NativeCommandParser {
     private val brightness = Regex("set brightness to ([a-z0-9 -]+) percent")
     private val devices = mapOf(
         "volume up" to DeviceControl.VOLUME_UP, "volume down" to DeviceControl.VOLUME_DOWN,
+        "increase brightness" to DeviceControl.BRIGHTNESS_UP, "increase the brightness" to DeviceControl.BRIGHTNESS_UP,
+        "raise brightness" to DeviceControl.BRIGHTNESS_UP, "raise the brightness" to DeviceControl.BRIGHTNESS_UP,
+        "decrease brightness" to DeviceControl.BRIGHTNESS_DOWN, "decrease the brightness" to DeviceControl.BRIGHTNESS_DOWN,
+        "lower brightness" to DeviceControl.BRIGHTNESS_DOWN, "lower the brightness" to DeviceControl.BRIGHTNESS_DOWN,
         "make it louder" to DeviceControl.LOUDER, "make it quieter" to DeviceControl.QUIETER,
         "pause music" to DeviceControl.MEDIA_PAUSE, "resume music" to DeviceControl.MEDIA_PLAY,
         "next track" to DeviceControl.MEDIA_NEXT, "previous track" to DeviceControl.MEDIA_PREVIOUS,

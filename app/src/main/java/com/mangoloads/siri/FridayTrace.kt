@@ -16,7 +16,7 @@ internal enum class TraceEvent(val fields: String) {
     SETUP("step,assistantActive,micGranted,modelsReady"), ROLE_ROUTE("route"), ROLE_RETURN("roleHeld,active"),
     PERMISSION_REQUEST("requestCode,count"), PERMISSION_RETURN("requestCode,matched,granted"),
     START(""), START_BLOCKED("visible,enabled,thermalLimited,busy,micGranted"),
-    STOP_REQUEST(""), SERVICE_START(""), STOP_REASON("code"), THERMAL("status"), LEASE("acquired"), MODEL_CHECK("passed"), MODEL_INIT("ms"),
+    STOP_REQUEST(""), SERVICE_START(""), STOP_REASON("code"), THERMAL("status"), LEASE("acquired"), MODEL_CHECK("passed"), MODEL_INIT("ms"), MODEL_INSTALL("finished,passed"),
     MIC_READY("bufferBytes,source,silenced"), MIC_SILENCED(""), AUDIO_MODE("mode"),
     AUDIO_READ_ERROR("code"), AUDIO_SUMMARY("samples,nonQuietFrames,peakPermille,partialReads,emptyReads"),
     ENDPOINT("nativeEndpoint,quietMs,stableMs,hasText,hasCandidate,decision"),

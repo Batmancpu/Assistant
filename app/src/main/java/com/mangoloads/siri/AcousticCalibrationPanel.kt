@@ -172,6 +172,7 @@ internal class AcousticCalibrationPanel(
         if (lease == null) return "Microphone busy. Stop other recording and try again."
         val pcm = ShortArray(320)
         val frame = FloatArray(320)
+        val signal = CaptureSignal()
         val preRoll = ArrayDeque<FloatArray>()
         val detectors = mutableListOf<StreamingKeyword>()
         var speech: StreamingSpeech? = null
@@ -244,6 +245,7 @@ internal class AcousticCalibrationPanel(
                         }
                         if (work.cancelled.get()) break
                         counts.frames++
+                        signal.observe(pcm)
                         var squares = 0.0
                         var framePeak = 0f
                         var frameClips = 0
@@ -300,6 +302,7 @@ internal class AcousticCalibrationPanel(
                             clipped <= maxOf(1L, samples / 100)
                         val usable = quality && WakePracticeAcceptance.matches(promptedIndex, raw, hits.any { it })
                         val accepted = if (liveCheck) usable else usable && run.record(hits.toList(), true)
+                        FridayTrace.event(activity, TraceSource.TRAINING, TraceEvent.SIGNAL, *signal.values())
                         counts.stats.observe(positive, wakeHit, asrMatched, accepted)
                         var mask = 0L
                         hits.forEachIndexed { i, hit -> if (hit) mask = mask or (1L shl i) }
@@ -323,6 +326,7 @@ internal class AcousticCalibrationPanel(
                 }
             }
         } finally {
+            FridayTrace.event(activity, TraceSource.TRAINING, TraceEvent.SIGNAL, *signal.values())
             pcm.fill(0); frame.fill(0f); preRoll.forEach { it.fill(0f) }; preRoll.clear()
             detectors.forEach { FridayTrace.event(activity, TraceSource.TRAINING, TraceEvent.KWS_SUMMARY, *it.traceValues()); try { it.close() } catch (_: Exception) {} }
             speech?.let { FridayTrace.event(activity, TraceSource.TRAINING, TraceEvent.ASR_SUMMARY, *it.traceValues()) }

@@ -27,6 +27,7 @@ class StreamingSpeech(model: File) : StreamingAsr {
     private var resultChanges = 0L
     private var lastObserved = ""
     fun traceValues() = longArrayOf(decodedSteps, nonEmptyResults, resultChanges)
+    fun clearTraceCounters() { decodedSteps = 0; nonEmptyResults = 0; resultChanges = 0; lastObserved = "" }
     override fun accept(samples: FloatArray) {
         check(!closed)
         stream.acceptWaveform(samples, 16000)

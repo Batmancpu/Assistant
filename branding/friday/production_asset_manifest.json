@@ -1,0 +1,633 @@
+{
+  "source": "luminous_wave_glass_orb.png (direct approved mango-free original, not a presentation-board crop); isolated sphere is prior 800px transparent extraction, 754px nonzero bounds; larger canvases are interpolated, not new optical detail. Light/dark backgrounds reconstructed procedurally.",
+  "native_sphere_bbox_px": [
+    754,
+    754
+  ],
+  "runtime_resource_bytes": 518132,
+  "assets": [
+    {
+      "path": "app/src/main/res/drawable/ic_friday_mono.xml",
+      "bytes": 566,
+      "sha256": "82724bfc938d000a227ad03df752300753f46b6ffea52d9395fbf16b3d75c3ac"
+    },
+    {
+      "path": "app/src/main/res/drawable/ic_friday_notification.xml",
+      "bytes": 451,
+      "sha256": "2642450381d56d3fffabe8e03f1cea62897ed3d208381e72ee37d50e7cdcb520"
+    },
+    {
+      "path": "app/src/main/res/drawable/ic_friday_tile.xml",
+      "bytes": 451,
+      "sha256": "2642450381d56d3fffabe8e03f1cea62897ed3d208381e72ee37d50e7cdcb520"
+    },
+    {
+      "path": "app/src/main/res/drawable-nodpi/ic_friday_sphere.webp",
+      "bytes": 164084,
+      "sha256": "5df89a2f4f1a2af68ca4debf46e73c2dc55787afb4ab8c9cefe38b762cc06f58",
+      "format": "WEBP",
+      "dimensions": [
+        512,
+        512
+      ],
+      "mode": "RGBA",
+      "alpha_extrema": [
+        0,
+        255
+      ],
+      "alpha_bbox": [
+        16,
+        16,
+        496,
+        496
+      ]
+    },
+    {
+      "path": "app/src/main/res/drawable-nodpi/ic_friday_splash.webp",
+      "bytes": 165152,
+      "sha256": "8ba8a1cfdf6959cf529bdd1aa50760fb080258d229e16aeb1a0f1de562bb807d",
+      "format": "WEBP",
+      "dimensions": [
+        768,
+        768
+      ],
+      "mode": "RGBA",
+      "alpha_extrema": [
+        0,
+        255
+      ],
+      "alpha_bbox": [
+        144,
+        144,
+        624,
+        624
+      ]
+    },
+    {
+      "path": "app/src/main/res/mipmap-anydpi-v26/ic_friday.xml",
+      "bytes": 286,
+      "sha256": "12a47541db1231bcf45b85bdfc5a0bc4a4069078ae9e4d7313255afad0567204"
+    },
+    {
+      "path": "app/src/main/res/mipmap-hdpi/ic_friday_background.webp",
+      "bytes": 3948,
+      "sha256": "3d97317cddb01278dc9a54bb3100e70ba90e5f57c00970a6e2f26b27398c7068",
+      "format": "WEBP",
+      "dimensions": [
+        162,
+        162
+      ],
+      "mode": "RGB",
+      "alpha_extrema": null,
+      "alpha_bbox": null
+    },
+    {
+      "path": "app/src/main/res/mipmap-hdpi/ic_friday_foreground.webp",
+      "bytes": 11430,
+      "sha256": "097084c68efe11de7318b31e18cdf7ec2b184856b9f40107382edfca786c5882",
+      "format": "WEBP",
+      "dimensions": [
+        162,
+        162
+      ],
+      "mode": "RGBA",
+      "alpha_extrema": [
+        0,
+        255
+      ],
+      "alpha_bbox": [
+        33,
+        33,
+        129,
+        129
+      ]
+    },
+    {
+      "path": "app/src/main/res/mipmap-mdpi/ic_friday_background.webp",
+      "bytes": 2470,
+      "sha256": "2f8d7273c3a52f34525ab2f780db19df681e6ff36a68085297362d163990015c",
+      "format": "WEBP",
+      "dimensions": [
+        108,
+        108
+      ],
+      "mode": "RGB",
+      "alpha_extrema": null,
+      "alpha_bbox": null
+    },
+    {
+      "path": "app/src/main/res/mipmap-mdpi/ic_friday_foreground.webp",
+      "bytes": 6324,
+      "sha256": "ed33be4fe826fd2f57665e5a56e636db38c75b86a29639f62bb5fd89ba987052",
+      "format": "WEBP",
+      "dimensions": [
+        108,
+        108
+      ],
+      "mode": "RGBA",
+      "alpha_extrema": [
+        0,
+        255
+      ],
+      "alpha_bbox": [
+        22,
+        22,
+        86,
+        86
+      ]
+    },
+    {
+      "path": "app/src/main/res/mipmap-night-hdpi/ic_friday_background.webp",
+      "bytes": 3712,
+      "sha256": "6d39a1ac90168a45ace19f4139a254f947de46e5477785141a55a7dd8f62e9f4",
+      "format": "WEBP",
+      "dimensions": [
+        162,
+        162
+      ],
+      "mode": "RGB",
+      "alpha_extrema": null,
+      "alpha_bbox": null
+    },
+    {
+      "path": "app/src/main/res/mipmap-night-mdpi/ic_friday_background.webp",
+      "bytes": 2304,
+      "sha256": "3262d677823965daa8aa0254cdaf87ea8138ef9dca3551ba88898c15be460d88",
+      "format": "WEBP",
+      "dimensions": [
+        108,
+        108
+      ],
+      "mode": "RGB",
+      "alpha_extrema": null,
+      "alpha_bbox": null
+    },
+    {
+      "path": "app/src/main/res/mipmap-night-xhdpi/ic_friday_background.webp",
+      "bytes": 5266,
+      "sha256": "ada261ee717e854ad7bcc1b905a2af92e4e7dac6a0a623aa077492521843c85e",
+      "format": "WEBP",
+      "dimensions": [
+        216,
+        216
+      ],
+      "mode": "RGB",
+      "alpha_extrema": null,
+      "alpha_bbox": null
+    },
+    {
+      "path": "app/src/main/res/mipmap-night-xxhdpi/ic_friday_background.webp",
+      "bytes": 8228,
+      "sha256": "d8087c5a78f08509aa0e8640f74a02ce16cb5d94b33b7ecc2f8ee9e94b2ccebc",
+      "format": "WEBP",
+      "dimensions": [
+        324,
+        324
+      ],
+      "mode": "RGB",
+      "alpha_extrema": null,
+      "alpha_bbox": null
+    },
+    {
+      "path": "app/src/main/res/mipmap-night-xxxhdpi/ic_friday_background.webp",
+      "bytes": 11226,
+      "sha256": "bf322e4fe7c9dca91aff0ee0687d54288075eae8a1698a58179acf415372fe8b",
+      "format": "WEBP",
+      "dimensions": [
+        432,
+        432
+      ],
+      "mode": "RGB",
+      "alpha_extrema": null,
+      "alpha_bbox": null
+    },
+    {
+      "path": "app/src/main/res/mipmap-xhdpi/ic_friday_background.webp",
+      "bytes": 5552,
+      "sha256": "89f2328780d4c80ccca60f89291f63200c39043e61ced6a9cae056487513eaa0",
+      "format": "WEBP",
+      "dimensions": [
+        216,
+        216
+      ],
+      "mode": "RGB",
+      "alpha_extrema": null,
+      "alpha_bbox": null
+    },
+    {
+      "path": "app/src/main/res/mipmap-xhdpi/ic_friday_foreground.webp",
+      "bytes": 17740,
+      "sha256": "c4a0f123a23500a83e3ea2891b1ca8be32ff4dcb7d01437f51f34882fc2029ca",
+      "format": "WEBP",
+      "dimensions": [
+        216,
+        216
+      ],
+      "mode": "RGBA",
+      "alpha_extrema": [
+        0,
+        255
+      ],
+      "alpha_bbox": [
+        44,
+        44,
+        172,
+        172
+      ]
+    },
+    {
+      "path": "app/src/main/res/mipmap-xxhdpi/ic_friday_background.webp",
+      "bytes": 8472,
+      "sha256": "7d3c2e01822e9e4447dbe0b6ead1342ca663241c40c42a36f6cbd73aac93ea93",
+      "format": "WEBP",
+      "dimensions": [
+        324,
+        324
+      ],
+      "mode": "RGB",
+      "alpha_extrema": null,
+      "alpha_bbox": null
+    },
+    {
+      "path": "app/src/main/res/mipmap-xxhdpi/ic_friday_foreground.webp",
+      "bytes": 33768,
+      "sha256": "a1ea9d6048ad423ff999ffa35dae34644a1489d1655f1a5c0c8e7a8bfbdbdc20",
+      "format": "WEBP",
+      "dimensions": [
+        324,
+        324
+      ],
+      "mode": "RGBA",
+      "alpha_extrema": [
+        0,
+        255
+      ],
+      "alpha_bbox": [
+        66,
+        66,
+        258,
+        258
+      ]
+    },
+    {
+      "path": "app/src/main/res/mipmap-xxxhdpi/ic_friday_background.webp",
+      "bytes": 11624,
+      "sha256": "ff766276d171e237cb24dc83dde01b3f543c12fc4de4da7c10551ff30fe42bdf",
+      "format": "WEBP",
+      "dimensions": [
+        432,
+        432
+      ],
+      "mode": "RGB",
+      "alpha_extrema": null,
+      "alpha_bbox": null
+    },
+    {
+      "path": "app/src/main/res/mipmap-xxxhdpi/ic_friday_foreground.webp",
+      "bytes": 54482,
+      "sha256": "26458c444453ef58338913d26e5636debd1c07265e62fa62d3e9f7678f8af7ac",
+      "format": "WEBP",
+      "dimensions": [
+        432,
+        432
+      ],
+      "mode": "RGBA",
+      "alpha_extrema": [
+        0,
+        255
+      ],
+      "alpha_bbox": [
+        88,
+        88,
+        344,
+        344
+      ]
+    },
+    {
+      "path": "app/src/main/res/values/friday_splash_theme.xml",
+      "bytes": 298,
+      "sha256": "9232bd778c565ecd60ed4e2d0434420dac683f46fc68ad701141b3cc052c8b3e"
+    },
+    {
+      "path": "app/src/main/res/values-night/friday_splash_theme.xml",
+      "bytes": 298,
+      "sha256": "0c41dc0db5879055338adc644c2717284e957429580be1cce50c7df32f4f950a"
+    },
+    {
+      "path": "branding/friday/friday_about.webp",
+      "bytes": 164084,
+      "sha256": "5df89a2f4f1a2af68ca4debf46e73c2dc55787afb4ab8c9cefe38b762cc06f58",
+      "format": "WEBP",
+      "dimensions": [
+        512,
+        512
+      ],
+      "mode": "RGBA",
+      "alpha_extrema": [
+        0,
+        255
+      ],
+      "alpha_bbox": [
+        16,
+        16,
+        496,
+        496
+      ]
+    },
+    {
+      "path": "branding/friday/friday_adaptive_background_dark.png",
+      "bytes": 18307,
+      "sha256": "42cab06f4c1c5178dab485446050d70d42408322a5406467928e884daf9841d2",
+      "format": "PNG",
+      "dimensions": [
+        432,
+        432
+      ],
+      "mode": "RGB",
+      "alpha_extrema": null,
+      "alpha_bbox": null
+    },
+    {
+      "path": "branding/friday/friday_adaptive_background_light.png",
+      "bytes": 19064,
+      "sha256": "6f6ffed6cec0ac013f363ca590cbe78763e0d60429c79141b7a721e6f135b761",
+      "format": "PNG",
+      "dimensions": [
+        432,
+        432
+      ],
+      "mode": "RGB",
+      "alpha_extrema": null,
+      "alpha_bbox": null
+    },
+    {
+      "path": "branding/friday/friday_adaptive_foreground.png",
+      "bytes": 84165,
+      "sha256": "91c9e4bb51ba8eb3a4948ea6cd89131a6eaba1e77ef0da0b054bb6b21a8b6b9a",
+      "format": "PNG",
+      "dimensions": [
+        432,
+        432
+      ],
+      "mode": "RGBA",
+      "alpha_extrema": [
+        0,
+        255
+      ],
+      "alpha_bbox": [
+        88,
+        88,
+        344,
+        344
+      ]
+    },
+    {
+      "path": "branding/friday/friday_favicon.svg",
+      "bytes": 305,
+      "sha256": "a92912d1eb5ddc64dd01e2994464c962a92bd805494324f7b9d0d9487c494b4c"
+    },
+    {
+      "path": "branding/friday/friday_favicon_16.png",
+      "bytes": 317,
+      "sha256": "7b558a0d4208d320ead7ff8ed870fb786a10e987497704cce8de0fb23e0ea392",
+      "format": "PNG",
+      "dimensions": [
+        16,
+        16
+      ],
+      "mode": "RGBA",
+      "alpha_extrema": [
+        0,
+        255
+      ],
+      "alpha_bbox": [
+        1,
+        1,
+        15,
+        15
+      ]
+    },
+    {
+      "path": "branding/friday/friday_favicon_32.png",
+      "bytes": 570,
+      "sha256": "93ea2b90c014fb09ddef4083501510e82a0ccfa6ba9a5fabf470785a31c58765",
+      "format": "PNG",
+      "dimensions": [
+        32,
+        32
+      ],
+      "mode": "RGBA",
+      "alpha_extrema": [
+        0,
+        255
+      ],
+      "alpha_bbox": [
+        2,
+        2,
+        30,
+        30
+      ]
+    },
+    {
+      "path": "branding/friday/friday_favicon_48.png",
+      "bytes": 824,
+      "sha256": "6bcadc8ae3883c3c9bf53495c9cfeba88749865f68c9163ea50d986a0ec7b231",
+      "format": "PNG",
+      "dimensions": [
+        48,
+        48
+      ],
+      "mode": "RGBA",
+      "alpha_extrema": [
+        0,
+        255
+      ],
+      "alpha_bbox": [
+        4,
+        4,
+        44,
+        44
+      ]
+    },
+    {
+      "path": "branding/friday/friday_favicon_64.png",
+      "bytes": 1161,
+      "sha256": "147ca2a4b67cbb08115a116fa9229a76fc193a0c41b339d16ff2fead9c628f34",
+      "format": "PNG",
+      "dimensions": [
+        64,
+        64
+      ],
+      "mode": "RGBA",
+      "alpha_extrema": [
+        0,
+        255
+      ],
+      "alpha_bbox": [
+        5,
+        5,
+        59,
+        59
+      ]
+    },
+    {
+      "path": "branding/friday/friday_favicon_fullcolor_64.png",
+      "bytes": 5805,
+      "sha256": "7e93dec1689b4c02e51e34eced2c77f8249dc39f22fdb884cc7093053707dcb4",
+      "format": "PNG",
+      "dimensions": [
+        64,
+        64
+      ],
+      "mode": "RGB",
+      "alpha_extrema": null,
+      "alpha_bbox": null
+    },
+    {
+      "path": "branding/friday/friday_launcher_dark.png",
+      "bytes": 543321,
+      "sha256": "a16f3139ceda8ec727c656e84d1d26f31f747ad6dbfa9580c32374177c03e034",
+      "format": "PNG",
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "mode": "RGB",
+      "alpha_extrema": null,
+      "alpha_bbox": null
+    },
+    {
+      "path": "branding/friday/friday_launcher_light.png",
+      "bytes": 549823,
+      "sha256": "3c0938a693ba1fb1892c4b75ec693c9f4fe161f127de10a15daa45155cd468fa",
+      "format": "PNG",
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "mode": "RGB",
+      "alpha_extrema": null,
+      "alpha_bbox": null
+    },
+    {
+      "path": "branding/friday/friday_master_fullcolor.png",
+      "bytes": 719677,
+      "sha256": "4cf1b1bbd6fd9c82712d34e1867a821e8fa5c86551f0ce8af144b7e0c18f3ea3",
+      "format": "PNG",
+      "dimensions": [
+        1254,
+        1254
+      ],
+      "mode": "RGB",
+      "alpha_extrema": null,
+      "alpha_bbox": null
+    },
+    {
+      "path": "branding/friday/friday_master_sphere_alpha.png",
+      "bytes": 748162,
+      "sha256": "229c20b2baf8b8141b793bd79a42efbb2bd69e83b160728b4c2586f2b60a569d",
+      "format": "PNG",
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "mode": "RGBA",
+      "alpha_extrema": [
+        0,
+        255
+      ],
+      "alpha_bbox": [
+        32,
+        32,
+        992,
+        992
+      ]
+    },
+    {
+      "path": "branding/friday/friday_monochrome.svg",
+      "bytes": 305,
+      "sha256": "a92912d1eb5ddc64dd01e2994464c962a92bd805494324f7b9d0d9487c494b4c"
+    },
+    {
+      "path": "branding/friday/friday_readme.png",
+      "bytes": 144763,
+      "sha256": "0e19dbb93d5c2a81bafbf781714dbcdd31697c856b984b03b977434c19944fd5",
+      "format": "PNG",
+      "dimensions": [
+        384,
+        384
+      ],
+      "mode": "RGBA",
+      "alpha_extrema": [
+        0,
+        255
+      ],
+      "alpha_bbox": [
+        12,
+        12,
+        372,
+        372
+      ]
+    },
+    {
+      "path": "branding/friday/friday_splash.png",
+      "bytes": 256633,
+      "sha256": "aa79ee27504308c75921728a2dc0a6d8ec37a202c3fd164f7d3539dc24264bc8",
+      "format": "PNG",
+      "dimensions": [
+        768,
+        768
+      ],
+      "mode": "RGBA",
+      "alpha_extrema": [
+        0,
+        255
+      ],
+      "alpha_bbox": [
+        144,
+        144,
+        624,
+        624
+      ]
+    },
+    {
+      "path": "branding/friday/friday_system_glyph.svg",
+      "bytes": 305,
+      "sha256": "a92912d1eb5ddc64dd01e2994464c962a92bd805494324f7b9d0d9487c494b4c"
+    },
+    {
+      "path": "branding/friday/original_approved_launcher.png",
+      "bytes": 1598137,
+      "sha256": "23412f5ce94261a1636e85615c51709669fdd467796c2b31bc571756a1a930aa",
+      "format": "PNG",
+      "dimensions": [
+        1254,
+        1254
+      ],
+      "mode": "RGB",
+      "alpha_extrema": null,
+      "alpha_bbox": null
+    },
+    {
+      "path": "branding/friday/original_extracted_sphere.png",
+      "bytes": 532177,
+      "sha256": "5e6cc35d8a909b250db27d70304ab37718640d05d30eebd70f97308537097489",
+      "format": "PNG",
+      "dimensions": [
+        800,
+        800
+      ],
+      "mode": "RGBA",
+      "alpha_extrema": [
+        0,
+        255
+      ],
+      "alpha_bbox": [
+        23,
+        23,
+        777,
+        777
+      ]
+    }
+  ]
+}

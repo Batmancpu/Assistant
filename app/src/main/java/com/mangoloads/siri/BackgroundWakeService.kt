@@ -232,7 +232,7 @@ class BackgroundWakeService : Service() {
     }
 
     private fun notification(title: String) = Notification.Builder(this, CHANNEL)
-        .setSmallIcon(R.drawable.ic_friday_tile)
+        .setSmallIcon(R.drawable.ic_friday_notification)
         .setContentTitle(title)
         .setContentText("Friday · background wake trial")
         .setVisibility(Notification.VISIBILITY_PRIVATE)

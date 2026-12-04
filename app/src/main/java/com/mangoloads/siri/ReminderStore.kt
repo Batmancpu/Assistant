@@ -166,7 +166,7 @@ internal class ReminderStore(private val context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Friday reminders", NotificationManager.IMPORTANCE_DEFAULT))
         val open = PendingIntent.getActivity(context, 42, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        manager.notify(43, Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_friday_tile)
+        manager.notify(43, Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_friday_notification)
             .setContentTitle(if (count == 1) "Friday reminder due" else "$count Friday reminders due")
             .setContentText("Open Friday and unlock to see your reminder.")
             .setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true).setContentIntent(open).build())

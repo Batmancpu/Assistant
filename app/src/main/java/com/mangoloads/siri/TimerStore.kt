@@ -118,7 +118,7 @@ internal class TimerStore(private val context: Context) {
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Friday timers", NotificationManager.IMPORTANCE_DEFAULT))
         val open = PendingIntent.getActivity(context, 31, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         manager.notify(32, Notification.Builder(context, CHANNEL)
-            .setSmallIcon(R.drawable.ic_friday_tile)
+            .setSmallIcon(R.drawable.ic_friday_notification)
             .setContentTitle(if (count == 1) "Friday timer finished" else "$count Friday timers finished")
             .setAutoCancel(true).setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(open).build())
     }

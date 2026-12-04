@@ -10,7 +10,13 @@ badging="$("$ANDROID_TOOLS/aapt" dump badging "$apk")"
 grep -F "package: name='$PACKAGE_ID' versionCode='$VERSION_CODE' versionName='$VERSION_NAME'" <<< "$badging"
 grep -F "launchable-activity: name='$PACKAGE_ID.MainActivity'" <<< "$badging"
 "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print "$apk" | python3 scripts/check-components.py "$PACKAGE_ID"
+test "$BOOTSTRAP_MODELS" = 1 || { echo "Full bootstrap required until owner confirms provisioning"; exit 1; }
 python3 scripts/verify-apk.py "$apk"
+python3 scripts/check-visual-assets.py
+branding_resources="$("$ANDROID_TOOLS/aapt2" dump resources "$apk")"
+for entry in mipmap/ic_friday mipmap/ic_friday_foreground mipmap/ic_friday_background drawable/ic_friday_mono drawable/ic_friday_tile drawable/ic_friday_notification drawable/ic_friday_sphere drawable/ic_friday_splash style/FridayLaunchTheme; do
+  grep -F "$entry" <<< "$branding_resources" >/dev/null || { echo "Missing compiled identity resource: $entry"; exit 1; }
+done
 
 if [[ "${2:-}" == signed ]]; then
   signature="$("$ANDROID_TOOLS/apksigner" verify --verbose --print-certs "$apk")"

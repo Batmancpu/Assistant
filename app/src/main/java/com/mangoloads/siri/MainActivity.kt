@@ -103,7 +103,17 @@ class MainActivity : Activity() {
             val pad = (24 * resources.displayMetrics.density).toInt()
             setPadding(pad, pad * 2, pad, pad)
         }
+        fun identityMark(sizeDp: Int) = ImageView(this).apply {
+            val size = (sizeDp * resources.displayMetrics.density).toInt()
+            layoutParams = LinearLayout.LayoutParams(size, size).apply {
+                gravity = android.view.Gravity.CENTER_HORIZONTAL
+            }
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setImageResource(R.drawable.ic_friday_sphere)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
         locked = page()
+        locked.addView(identityMark(96))
         locked.addView(TextView(this).apply { text = "Friday"; textSize = 24f })
         lockStatus = TextView(this).apply { text = "Unlock Friday to use the offline benchmark." }
         locked.addView(lockStatus)
@@ -459,11 +469,22 @@ class MainActivity : Activity() {
                 }
             }
         })
-        about.addView(TextView(this).apply { text = "About Friday"; textSize = 24f })
+        about.addView(identityMark(128))
         about.addView(TextView(this).apply {
-            text = "Version $buildVersion\nDeveloper Mangaloads\nOffline, with no telemetry.\n" +
+            text = "Friday"
+            textSize = 28f
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
+            setAccessibilityHeading(true)
+        })
+        about.addView(TextView(this).apply {
+            text = "Made by Mangaloads"
+            textSize = 16f
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
+        })
+        about.addView(TextView(this).apply {
+            text = "Version $buildVersion\nOffline, with no telemetry.\n" +
                 "Speech model: English streaming Zipformer 20M INT8 (sherpa-onnx 2.0.3).\n" +
-                "Developer website pending."
+                "Wake model: GigaSpeech Zipformer 3.3M INT8 · Hey Friday."
         })
         about.addView(Button(this).apply {
             text = "Open project in browser"

@@ -57,9 +57,9 @@ def decode(pcm, asr, kws):
                     break
     return re.sub(r"[^A-Z ]", "", asr.get_result(a).upper()).strip(), hit
 
-def recognizer(path):
+def recognizer(path, model_type="zipformer"):
     return sherpa_onnx.OnlineRecognizer.from_transducer(
-        **config(path), model_type="zipformer", num_threads=2,
+        **config(path), model_type=model_type, num_threads=2,
         sample_rate=RATE, feature_dim=80, provider="cpu", decoding_method="greedy_search",
         enable_endpoint_detection=True, rule1_min_trailing_silence=3.0,
         rule2_min_trailing_silence=0.6, rule3_min_utterance_length=60.0)
@@ -113,6 +113,34 @@ def benchmark(tmp, kws, options):
             text, hit = decode(pcm, a, kws)
             print("BENCH command", label, repr(phrase), repr(text), "wake", hit, flush=True)
         del a
+
+    # Candidate only, not bundled: published Apache-2.0 English Zipformer2.
+    newer = tmp / "zipformer2"
+    newer.mkdir()
+    base2 = "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-2023-06-26/resolve/672fbf1b30579d6585301139bb363f42a0ad4a24/"
+    for dest, source, digest in (
+        ("encoder.onnx", "encoder-epoch-99-avg-1-chunk-16-left-128.int8.onnx", "563fde436d16cf7607cf408cd6b30909819d03162652ef389c2450ced3f45ac1"),
+        ("decoder.onnx", "decoder-epoch-99-avg-1-chunk-16-left-128.onnx", "7bf787f90b194b307e5a4ad6a34fadb4e748304c35f78a8d66358a05b13ee6ef"),
+        ("joiner.onnx", "joiner-epoch-99-avg-1-chunk-16-left-128.int8.onnx", "d944208d660d67c8d72cd2acaeac971fa5ceb8c80e76c1968148846fedd6e297"),
+        ("tokens.txt", "tokens.txt", None)):
+        fetch(base2, source, newer / dest, digest)
+    a = recognizer(newer, "zipformer2")
+    transcript, _ = decode(real, a, kws)
+    print("BENCH reference zipformer2", repr(transcript), flush=True)
+    for lead in (3200, 16000):
+        exact = 0
+        for engine, voice in options:
+            pcm = synth(tmp / "control.wav", engine, voice, "Hey Friday", lead)
+            text, hit = decode(pcm, a, kws)
+            exact += text == "HEY FRIDAY"
+            print("BENCH wake zipformer2", lead, engine, voice, repr(text), hit, flush=True)
+        print("BENCH total zipformer2", lead, exact, "/", len(options), flush=True)
+    for phrase in ("set a timer for five minutes", "increase the brightness", "calculate twelve times fifty"):
+        for voice in ("slt", "kal", "rms"):
+            pcm = synth(tmp / "control.wav", "flite", voice, phrase, 3200)
+            t0 = time.monotonic()
+            text, hit = decode(pcm, a, kws)
+            print("BENCH command zipformer2", voice, repr(phrase), repr(text), "wake", hit, "elapsed", round(time.monotonic()-t0,3), flush=True)
 
 def main():
     assert os.environ.get("BOOTSTRAP_MODELS", "1") == "1", "Acoustic gate needs exact model packs"

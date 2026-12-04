@@ -8,7 +8,7 @@ class StreamingSpeech(model: File) : StreamingAsr {
     private val recognizer = OnlineRecognizer(null, OnlineRecognizerConfig(
         modelConfig = OnlineModelConfig(
             transducer = OnlineTransducerModelConfig(File(model, "encoder.onnx").path, File(model, "decoder.onnx").path, File(model, "joiner.onnx").path),
-            tokens = File(model, "tokens.txt").path, numThreads = 2, provider = "cpu", modelType = "zipformer"
+            tokens = File(model, "tokens.txt").path, numThreads = 2, provider = "cpu", modelType = "zipformer2"
         ),
         endpointConfig = EndpointConfig(
             rule1 = EndpointRule(false, 3.0f, 0.0f),

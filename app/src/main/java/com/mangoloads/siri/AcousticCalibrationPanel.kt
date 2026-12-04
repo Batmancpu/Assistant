@@ -53,7 +53,7 @@ internal class AcousticCalibrationPanel(
         if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             report("Microphone permission is required"); return
         }
-        val run = WakeCalibration()
+        val run = WakeCalibration(store.threshold())
         val work = Operation()
         operation = work
         val body = LinearLayout(activity).apply {
@@ -177,7 +177,7 @@ internal class AcousticCalibrationPanel(
                 if (work.cancelled.get()) return "Training stopped"
                 val recognizer = StreamingSpeech(asr)
                 speech = recognizer
-                val thresholds = if (liveCheck) listOf(store.threshold()) else WakeThresholds.candidates
+                val thresholds = if (liveCheck) listOf(WakeThresholds.candidates[run.currentIndex]) else WakeThresholds.candidates
                 for (threshold in thresholds) {
                     if (work.cancelled.get()) return "Training stopped"
                     detectors.add(StreamingKeyword(model, threshold))
@@ -219,11 +219,20 @@ internal class AcousticCalibrationPanel(
                     while (!work.cancelled.get() && !done() && SystemClock.elapsedRealtime() < deadline) {
                         if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ||
                             audio.mode != AudioManager.MODE_NORMAL || mic.activeRecordingConfiguration?.isClientSilenced == true) return "Microphone permission or access interrupted"
-                        var filled = 0
-                        while (filled < pcm.size && !work.cancelled.get()) {
-                            val size = mic.read(pcm, filled, pcm.size - filled, AudioRecord.READ_BLOCKING)
-                            if (size <= 0) return "Microphone read interrupted"
-                            filled += size
+                        val reads = PcmReadPolicy(pcm.size)
+                        while (!work.cancelled.get()) {
+                            if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ||
+                                audio.mode != AudioManager.MODE_NORMAL || mic.activeRecordingConfiguration?.isClientSilenced == true)
+                                return "Microphone permission or access interrupted"
+                            val size = mic.read(pcm, reads.filled, pcm.size - reads.filled, AudioRecord.READ_NON_BLOCKING)
+                            when (reads.accept(size)) {
+                                PcmReadPolicy.Result.FRAME -> break
+                                PcmReadPolicy.Result.MORE -> Unit
+                                PcmReadPolicy.Result.WAIT -> Thread.sleep(8)
+                                PcmReadPolicy.Result.DEAD -> return "Microphone disconnected. Start a fresh session."
+                                PcmReadPolicy.Result.STALLED -> return "Microphone stopped providing audio. Try again."
+                                PcmReadPolicy.Result.ERROR -> return "Microphone read interrupted"
+                            }
                         }
                         if (work.cancelled.get()) break
                         counts.frames++
@@ -276,7 +285,7 @@ internal class AcousticCalibrationPanel(
                         val promptedIndex = if (liveCheck) 0 else run.index
                         val positive = liveCheck || promptedIndex < 25
                         val asrMatched = WakePracticeAcceptance.matches(promptedIndex, raw, false)
-                        val wakeHit = hits.getOrElse(if (liveCheck) 0 else 1) { false }
+                        val wakeHit = hits.getOrElse(if (liveCheck) 0 else run.currentIndex) { false }
                         val quality = !tooLong && voiced >= 8 && peak >= 0.012f &&
                             clipped <= maxOf(1L, samples / 100)
                         val usable = quality && WakePracticeAcceptance.matches(promptedIndex, raw, hits.any { it })

@@ -1,0 +1,53 @@
+package com.mangoloads.siri
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class PcmReadPolicyTest {
+    @Test fun partialReadsAndTransientZerosOnlyEmitCompleteFrames() {
+        val reader = PcmReadPolicy(320, 3)
+        assertEquals(PcmReadPolicy.Result.MORE, reader.accept(100))
+        assertEquals(PcmReadPolicy.Result.WAIT, reader.accept(0))
+        assertEquals(100, reader.filled)
+        assertEquals(PcmReadPolicy.Result.FRAME, reader.accept(220))
+        assertEquals(0, reader.filled)
+        assertEquals(1L, reader.partialReads)
+        assertEquals(1L, reader.emptyReads)
+    }
+
+    @Test fun emptyReadsAreBoundedAndProgressResetsTheBudget() {
+        val reader = PcmReadPolicy(320, 2)
+        assertEquals(PcmReadPolicy.Result.WAIT, reader.accept(0))
+        assertEquals(PcmReadPolicy.Result.MORE, reader.accept(1))
+        assertEquals(PcmReadPolicy.Result.WAIT, reader.accept(0))
+        assertEquals(PcmReadPolicy.Result.STALLED, reader.accept(0))
+    }
+
+    @Test fun deadRecorderAndErrorsNeverEmitIncompleteFrame() {
+        val reader = PcmReadPolicy()
+        assertEquals(PcmReadPolicy.Result.MORE, reader.accept(160))
+        assertEquals(PcmReadPolicy.Result.DEAD, reader.accept(-6))
+        assertEquals(PcmReadPolicy.Result.ERROR, reader.accept(161))
+        assertEquals(PcmReadPolicy.Result.ERROR, reader.accept(-3))
+        assertEquals(160, reader.filled)
+        // Recovery creates a new policy, not a continuation of this partial frame.
+        assertEquals(0, PcmReadPolicy().filled)
+    }
+
+    @Test fun calibrationComparesWithInstalledThresholdAndCanReturnToBaseline() {
+        val trial = WakeCalibration(0.20f)
+        repeat(20) { trial.record(listOf(true, true, false), true) }
+        repeat(5) { trial.record(listOf(true, true, false), true) }
+        trial.record(listOf(true, false, false), true)
+        repeat(4) { trial.record(listOf(false, false, false), true) }
+        assertEquals(WakeThresholds.BASELINE, trial.eligibleThreshold()!!, 0.001f)
+    }
+
+    @Test fun calibrationCannotReplaceAnAlreadyBetterInstalledThreshold() {
+        val trial = WakeCalibration(0.20f)
+        repeat(20) { trial.record(listOf(true, true, false), true) }
+        repeat(5) { trial.record(listOf(true, true, false), true) }
+        repeat(5) { trial.record(listOf(false, false, false), true) }
+        assertNull(trial.eligibleThreshold())
+    }
+}

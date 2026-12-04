@@ -1,4 +1,4 @@
-Friday owner acceptance — v0.0.25
+Friday owner acceptance — v0.0.26
 Update in place through Obtainium; do not uninstall or clear data. Both models are bundled. With airplane mode on, open Friday, check Offline models ready, and confirm there is no fingerprint screen. Previously granted permissions and compatible data should be retained.
 
 1. Default assistant: follow the supported settings route; if it returns without selecting Friday, retry the next route. Verify Friday is selected and the voice service is active. Return from settings without app authentication.
@@ -7,6 +7,7 @@ Update in place through Obtainium; do not uninstall or clear data. Both models a
 4. Native assistant: with Friday selected, invoke Android's configured assistant gesture while awake and unlocked. Wait for Ready, then speak a command. Repeat to check task lifecycle. Native invocation stops an existing wake trial; explicitly enable it again for background testing.
 5. Background trial: enable hands-free timer and brightness, verify the ongoing notification, leave Friday, keep the phone awake and unlocked and say Hey Friday, set a timer for five minutes without a pause. Verify one timer. Repeat brightness. Try unknown, negated and incomplete commands; they must not execute. Device-locked direct action must be rejected. Calls and messages still require physical confirmation.
 6. Turn Friday OFF from Quick Settings; confirm microphone and wake service stop. Verify no automatic restart, including after reboot. Test contention with calls, camera, keyboard dictation and Bluetooth. Recovery after a dead recorder is bounded; a call or mic silencing stops the trial.
-7. Copy privacy-safe diagnostic report after a failure. It contains technical state and counters, not voice audio, spoken text, messages or contacts. Actual latency, false wake rate, PSS, battery and long standby remain physical acceptance tasks.
+7. Copy full diagnostics & logs after a failure. It contains technical state and counters, not voice audio, spoken text, messages or contacts. Actual latency, false wake rate, PSS, battery and long standby remain physical acceptance tasks.
 
 Use precise timer alerts and notifications for direct timer tests. Brightness changes require Android manual brightness mode. Do not clear existing data to repeat setup; reopen guided setup from Friday settings.
+Use Friday normally; after failure copy the full diagnostics at the bottom of Friday. The report now includes the recent persistent event history and app-only process exit metadata.

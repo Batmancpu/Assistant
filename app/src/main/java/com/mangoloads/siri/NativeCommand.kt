@@ -4,6 +4,9 @@ import java.util.Locale
 
 sealed interface NativeCommand {
     val label: String
+    data class Device(val control: DeviceControl, val amount: Int = 0) : NativeCommand {
+        override val label = if (control == DeviceControl.BRIGHTNESS) "Set brightness to $amount percent" else control.label
+    }
     data object Cancel : NativeCommand { override val label = "Cancel" }
     data class Calculation(val expression: String, val result: String) : NativeCommand {
         override val label = "$expression = $result"
@@ -38,12 +41,27 @@ internal object NativeCommandParser {
     private val timer = Regex("set a timer for ([a-z0-9 -]+) (second|minute|hour)s?")
     private val alarm = Regex("set an alarm for ([a-z0-9-]+)(?:[: ]([a-z0-9-]+))? (am|pm)")
     private val launch = Regex("(?:open|launch) ([a-z0-9]+(?: [a-z0-9]+){0,4})")
+    private val brightness = Regex("set brightness to ([a-z0-9 -]+) percent")
+    private val devices = mapOf(
+        "volume up" to DeviceControl.VOLUME_UP, "volume down" to DeviceControl.VOLUME_DOWN,
+        "make it louder" to DeviceControl.LOUDER, "make it quieter" to DeviceControl.QUIETER,
+        "pause music" to DeviceControl.MEDIA_PAUSE, "resume music" to DeviceControl.MEDIA_PLAY,
+        "next track" to DeviceControl.MEDIA_NEXT, "previous track" to DeviceControl.MEDIA_PREVIOUS,
+        "turn on flashlight" to DeviceControl.TORCH_ON, "turn off flashlight" to DeviceControl.TORCH_OFF,
+        "turn on auto rotate" to DeviceControl.ROTATION_ON, "turn off auto rotate" to DeviceControl.ROTATION_OFF,
+        "set ringer to vibrate" to DeviceControl.RINGER_VIBRATE, "set ringer to normal" to DeviceControl.RINGER_NORMAL
+    )
     private val compoundWords = setOf("and", "then", "or", "not", "don't", "send", "call",
         "delete", "pay", "post", "share", "transfer", "confirm", "message")
 
     fun parse(raw: String): NativeCommand? {
         if (raw.length > 120) return null
         val text = raw.lowercase(Locale.ROOT).trim().trimEnd('.', '!', '?').replace(Regex("\\s+"), " ")
+        devices[text]?.let { return NativeCommand.Device(it) }
+        brightness.matchEntire(text)?.let {
+            val amount = number(it.groupValues[1]) ?: return null
+            return if (amount in 10..100) NativeCommand.Device(DeviceControl.BRIGHTNESS, amount) else null
+        }
         when (text) {
             "pause timer" -> return NativeCommand.TimerEdit(TimerChange.PAUSE)
             "resume timer" -> return NativeCommand.TimerEdit(TimerChange.RESUME)
@@ -97,6 +115,7 @@ internal object NativeCommandParser {
     private fun number(raw: String): Int? {
         val normalized = raw.replace('-', ' ')
         if (normalized.matches(Regex("[0-9]{1,3}"))) return normalized.toInt()
+        if (normalized == "one hundred") return 100
         val small = units.indexOf(normalized)
         if (small >= 0) return small
         val words = normalized.split(' ')

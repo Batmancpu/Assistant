@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ApplicationInfo
 import android.provider.AlarmClock
 import android.provider.Settings
 import android.telecom.TelecomManager
@@ -14,9 +15,9 @@ internal class NativeControls(private val activity: Activity) {
     fun request(command: NativeCommand): String {
         val target = when (command) {
             is NativeCommand.Communication, is NativeCommand.Cancel, is NativeCommand.Calculation,
-            is NativeCommand.Timer, is NativeCommand.TimerEdit -> null
+            is NativeCommand.Timer, is NativeCommand.TimerEdit, is NativeCommand.Device -> null
             is NativeCommand.Launch -> resolveLauncher(command.app)
-            is NativeCommand.OpenSettings -> Intent(when (command.destination) {
+            is NativeCommand.OpenSettings -> systemSettings(when (command.destination) {
                 SettingsPage.MAIN -> Settings.ACTION_SETTINGS
                 SettingsPage.BATTERY -> Settings.ACTION_BATTERY_SAVER_SETTINGS
                 SettingsPage.WIFI -> Settings.ACTION_WIFI_SETTINGS
@@ -35,6 +36,17 @@ internal class NativeControls(private val activity: Activity) {
         } catch (_: SecurityException) {
             "Android denied this handoff"
         }
+    }
+
+    private fun systemSettings(action: String): Intent? {
+        val app = try {
+            activity.packageManager.getApplicationInfo("com.android.settings", PackageManager.ApplicationInfoFlags.of(0))
+        } catch (_: PackageManager.NameNotFoundException) {
+            return null
+        }
+        val trusted = ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP
+        if (app.flags and trusted == 0) return null
+        return Intent(action).setPackage(app.packageName)
     }
 
     private fun resolveLauncher(name: String): Intent? {

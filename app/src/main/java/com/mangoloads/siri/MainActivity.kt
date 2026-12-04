@@ -51,6 +51,7 @@ class MainActivity : Activity() {
     }
     private val reminders by lazy { ReminderPanel(this, ::canUseFriday) { status.text = it } }
     private val timers by lazy { TimerPanel(this, ::canUseFriday) { status.text = it } }
+    private val hardware by lazy { HardwareActions(this) }
     private val controls by lazy { NativeControls(this) }
     private lateinit var cameraActivation: ManualActivationView
     private val power by lazy { FridayPower(this) }
@@ -287,6 +288,27 @@ class MainActivity : Activity() {
             }
         })
         layout.addView(Button(this).apply {
+            text = "Connected controls"
+            setOnClickListener {
+                if (!canUseFriday()) return@setOnClickListener
+                val descriptions = arrayOf("Media session access", "Modify system settings")
+                val dialog = android.app.AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Optional Android permissions").setItems(descriptions) { _, index ->
+                        if (canUseFriday()) {
+                            try {
+                                val intent = if (index == 0) Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                                    else Intent(android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName"))
+                                startActivity(intent)
+                            } catch (_: android.content.ActivityNotFoundException) {
+                                status.text = "Permission screen unavailable"
+                            }
+                        }
+                    }.setNegativeButton("Cancel", null).create()
+                noticeDialog = dialog
+                dialog.show()
+            }
+        })
+        layout.addView(Button(this).apply {
             text = "Set default assistant"
             setOnClickListener {
                 if (!canUseFriday()) return@setOnClickListener
@@ -305,7 +327,11 @@ class MainActivity : Activity() {
                 val command = confirmation.consume(SystemClock.elapsedRealtime(), canUseFriday() && power.enabled && !thermallyLimited, gate::current)
                 hideConfirmation()
                 if (command != null) {
-                    if (command is NativeCommand.Timer || command is NativeCommand.TimerEdit) {
+                    if (command is NativeCommand.Device) {
+                        val outcome = hardware.request(command)
+                        status.text = outcome
+                        showCard(CardPhase.RESULT, outcome, dismiss = true)
+                    } else if (command is NativeCommand.Timer || command is NativeCommand.TimerEdit) {
                         val outcome = if (command is NativeCommand.Timer) timers.create(command.seconds)
                             else timers.apply(command as NativeCommand.TimerEdit)
                         status.text = outcome
@@ -618,6 +644,7 @@ class MainActivity : Activity() {
     }
 
     private fun suspendCapture(message: String) {
+        hardware.clearContext()
         communications.clear()
         hideConfirmation()
         enrollment = null
@@ -663,6 +690,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        hardware.clearContext()
         timers.pause()
         reminders.pause()
         communications.pause()
@@ -899,6 +927,12 @@ class MainActivity : Activity() {
                                         showCard(CardPhase.RESULT, "Cancelled", dismiss = true)
                                     } else if (instruction is NativeCommand.Calculation) {
                                         showCard(CardPhase.RESULT, instruction.label, dismiss = true)
+                                    } else if (practice == null && !wakeTest && instruction is NativeCommand.OpenSettings) {
+                                        // Manual push-to-talk and exact complete allowlisted settings grammar.
+                                        if (canUseFriday() && power.enabled && gate.current(t)) {
+                                            val handoff = controls.request(instruction)
+                                            showCard(if (handoff == "Handoff requested") CardPhase.REQUESTED else CardPhase.ERROR, handoff, dismiss = true)
+                                        }
                                     } else if (practice == null && !wakeTest && result != null && instruction != null) {
                                         showCard(CardPhase.CONFIRMATION, "")
                                         confirmation.offer(result, SystemClock.elapsedRealtime())

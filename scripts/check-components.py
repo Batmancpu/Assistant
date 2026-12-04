@@ -7,6 +7,7 @@ manifest = ET.parse(sys.stdin).getroot()
 app = manifest.find("application")
 assert app is not None and app.get(android + "allowBackup") == "false"
 expected = {
+    ("service", "FridayMediaSessionAccess"): ("android.permission.BIND_NOTIFICATION_LISTENER_SERVICE", ""),
     ("service", "BackgroundWakeService"): ("", ":wake"),
     ("receiver", "FridayReminderReceiver"): ("", ""),
     ("receiver", "FridayTimerReceiver"): ("", ""),

@@ -4,7 +4,7 @@ package com.mangoloads.siri
 enum class AudioState { DISABLED, WAITING, LISTENING, ACTIVATED, CAPTURING, FINALIZING, SUSPENDED, ERROR }
 enum class StopReason { NONE, USER_DISABLED, CANCELLED, PERMISSION, MIC_BUSY, TIMEOUT, NO_MATCH, ENGINE_FAILURE, LIFECYCLE }
 enum class PreviewCommand { OPEN_WHATSAPP, OPEN_FILES, OPEN_SETTINGS, MEDIA_PAUSE, MEDIA_PLAY, MEDIA_NEXT, MEDIA_PREVIOUS, TORCH_ON, TORCH_OFF, NATIVE_HANDOFF }
-enum class RecognitionEvidence { UNVERIFIED_ENDPOINT }
+enum class RecognitionEvidence { UNVERIFIED_ENDPOINT, STABLE_ACOUSTIC_FINAL }
 class SessionToken internal constructor(val generation: Long)
 data class AudioSnapshot(val state: AudioState, val generation: Long, val reason: StopReason, val accepted: Long, val rejected: Long)
 /** Deliberately NOT an execution token. An uncalibrated ASR endpoint cannot authorize an action. */
@@ -57,6 +57,7 @@ object WakeConfig {
 class AudioGate {
     private var generation = 0L
     private var activeToken: SessionToken? = null
+    private var directPreview: RecognitionPreview? = null
     private var state = AudioState.DISABLED
     private var reason = StopReason.NONE
     private var accepted = 0L
@@ -77,6 +78,7 @@ class AudioGate {
     @Synchronized fun activate(): SessionToken? {
         if ((state != AudioState.WAITING && state != AudioState.LISTENING) || reason != StopReason.NONE) return null
         generation++
+        directPreview = null
         state = AudioState.ACTIVATED
         return SessionToken(generation).also { activeToken = it }
     }
@@ -91,7 +93,7 @@ class AudioGate {
         state = AudioState.FINALIZING
         return true
     }
-    @Synchronized fun finish(token: SessionToken, raw: String): RecognitionPreview? {
+    @Synchronized fun finish(token: SessionToken, raw: String, stableFinal: NativeCommand? = null): RecognitionPreview? {
         if (!current(token) || state != AudioState.FINALIZING) return null
         val instruction = NativeCommandParser.parse(raw)
         val command = CommandPreview.classify(raw)?.let { PreviewCommand.valueOf(it) }
@@ -100,7 +102,18 @@ class AudioGate {
         reason = StopReason.NONE
         if (command == null) { rejected++; return null }
         accepted++
-        return RecognitionPreview(token, command, RecognitionEvidence.UNVERIFIED_ENDPOINT, instruction)
+        val verified = instruction != null && instruction == stableFinal
+        return RecognitionPreview(token, command,
+            if (verified) RecognitionEvidence.STABLE_ACOUSTIC_FINAL else RecognitionEvidence.UNVERIFIED_ENDPOINT,
+            instruction).also {
+            directPreview = if (verified && instruction?.let(WakeTrialCommand::from) != null) it else null
+        }
+    }
+    /** Only the actual, one-shot restricted final result from this gate may dispatch. */
+    @Synchronized fun consumeDirect(preview: RecognitionPreview): Boolean {
+        if (state != AudioState.WAITING || !current(preview.session) || directPreview !== preview) return false
+        directPreview = null
+        return true
     }
     @Synchronized fun cancel(token: SessionToken, why: StopReason = StopReason.CANCELLED): Boolean {
         if (!current(token) || state !in setOf(AudioState.ACTIVATED, AudioState.CAPTURING, AudioState.FINALIZING)) return false
@@ -125,6 +138,7 @@ class AudioGate {
         reason = why
     }
     @Synchronized fun disable(why: StopReason = StopReason.USER_DISABLED) {
+        directPreview = null
         generation++
         state = AudioState.DISABLED
         reason = why

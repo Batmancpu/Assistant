@@ -12,6 +12,9 @@ internal class WakeRuntimeReport(context: Context) {
     var previews = 0
     var discontinuities = 0
     var estimatedQueueMillis = 0L
+    var frames = 0L
+    var nonQuietFrames = 0L
+    var actionRequests = 0L
 
     fun write(state: WakeTrialState) {
         val fields = """${state.name}
@@ -20,6 +23,9 @@ $detections
 $previews
 $discontinuities
 $estimatedQueueMillis
+$frames
+$nonQuietFrames
+$actionRequests
 """
         try {
             val stream = file.startWrite()
@@ -33,14 +39,15 @@ $estimatedQueueMillis
     fun readSummary(): String {
         return try {
             val lines = file.openRead().use { it.readNBytes(256).decodeToString().trim().split('\n') }
-            require(lines.size == 6)
+            require(lines.size == 6 || lines.size == 9)
             val state = WakeTrialState.valueOf(lines[0])
             val time = lines[1].toLong()
             val now = SystemClock.elapsedRealtime()
             val age = if (time !in 0..now) "earlier boot" else "${(now - time) / 1000}s ago"
             val counts = lines.drop(2).map { it.toLong().also { n -> require(n >= 0) } }
             "Wake trial last event: ${state.label} ($age); detections ${counts[0]}; accepted previews ${counts[1]}; " +
-                "continuity losses ${counts[2]}; queued audio estimate ${counts[3]} ms"
+                "continuity losses ${counts[2]}; queued audio estimate ${counts[3]} ms" +
+                if (counts.size == 7) "; audio frames ${counts[4]}; non-quiet frames ${counts[5]}; action requests ${counts[6]}" else ""
         } catch (_: Exception) {
             "Wake trial last event unavailable"
         }
@@ -49,7 +56,7 @@ $estimatedQueueMillis
 
 internal enum class WakeTrialState(val label: String) {
     PREPARING("preparing microphone"), LISTENING("KWS capture started"), DETECTED("wake detected"),
-    PREVIEW("command preview validated"), REJECTED("command preview rejected"),
+    PREVIEW("command preview validated"), ACTION_REQUESTED("bounded action requested"), REJECTED("command preview rejected"),
     BUSY("microphone unavailable"), LIMITED("thermal or memory pressure"), LOST("audio continuity lost"), STOPPED("stopped")
 }
 

@@ -23,6 +23,8 @@ for node in app:
     private = name in {"BackgroundWakeService", "StopWakeReceiver"}
     assert node.attrib[android + "exported"] == ("false" if private else "true"), name
     if name == "BackgroundWakeService":
-        assert node.attrib[android + "foregroundServiceType"] == "microphone"
+        kind = node.attrib[android + "foregroundServiceType"]
+        value = 128 if kind == "microphone" else int(kind, 0)
+        assert value == 128, kind
     actual[node.tag, name] = (node.get(android + "permission", ""), node.get(android + "process", ""))
 assert actual == expected, actual

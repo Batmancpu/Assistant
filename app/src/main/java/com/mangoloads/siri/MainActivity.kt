@@ -236,25 +236,16 @@ class MainActivity : Activity() {
         }
         layout.addView(wakeButton)
         layout.addView(Button(this).apply {
-            text = "Start background wake trial"
+            text = "Start hands-free timer and brightness trial"
+            setOnClickListener { startBackgroundTrial() }
+        })
+        layout.addView(Button(this).apply {
+            text = "Stop hands-free wake trial"
             setOnClickListener {
-                if (!canUseFriday() || !power.enabled || importing || workerActive || thermallyLimited) return@setOnClickListener
-                if (vault.installed() == null || wakeVault.installed() == null) {
-                    status.text = "Offline models are still being prepared"
-                    return@setOnClickListener
-                }
-                val permissions = arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
-                    .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-                if (permissions.isNotEmpty()) {
-                    requestFor(106, *permissions.toTypedArray())
-                    return@setOnClickListener
-                }
-                try {
-                    startForegroundService(Intent(this@MainActivity, BackgroundWakeService::class.java)
-                        .setAction(BackgroundWakeService.START))
-                    status.text = "Wake trial requested. Check its ongoing notification."
-                } catch (_: RuntimeException) {
-                    status.text = "Android could not start background listening"
+                if (canUseFriday()) {
+                    HandsFreeTrial.revoke(this@MainActivity)
+                    stopService(Intent(this@MainActivity, BackgroundWakeService::class.java))
+                    status.text = "Background wake stopped. Manual listening is still available."
                 }
             }
         })
@@ -266,17 +257,7 @@ class MainActivity : Activity() {
         layout.addView(enrollmentButton)
         layout.addView(Button(this).apply {
             text = "Calibrate wake threshold"
-            setOnClickListener {
-                if (!canUseFriday() || !power.enabled || importing || workerActive || thermallyLimited) return@setOnClickListener
-                if (wakeVault.installed() == null) {
-                    status.text = "Wake model unavailable"
-                } else if (!permitted()) {
-                    requestFor(108, Manifest.permission.RECORD_AUDIO)
-                } else {
-                    hideConfirmation()
-                    acousticCalibration.begin()
-                }
-            }
+            setOnClickListener { beginVoiceTraining() }
         })
         layout.addView(Button(this).apply {
             text = "Stop wake calibration"
@@ -476,7 +457,7 @@ class MainActivity : Activity() {
             setOnClickListener {
                 if (!canUseFriday()) return@setOnClickListener
                 val s = gate.snapshot()
-                getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(
+                val clip = ClipData.newPlainText(
                     "Friday diagnostics", "Friday $buildVersion\nModel provisioned: ${vault.installed() != null}\nMicrophone permission: ${permitted()}\n" + "Engine: sherpa-onnx 2.0.3 / Zipformer 20M INT8\n" +
                     "State: ${s.state}; reason: ${s.reason}; generation: ${s.generation}\n" +
                     "Accepted previews: ${s.accepted}; rejected: ${s.rejected}\n" +
@@ -486,7 +467,12 @@ class MainActivity : Activity() {
                     "Write settings: ${android.provider.Settings.System.canWrite(this)}\nMedia access: ${mediaAccessGranted()}\n" +
                     "Wake threshold: ${WakeCalibrationStore(this@MainActivity).threshold()}\n" +
                     "Friday enabled: ${power.enabled}; setup step: $setupStep\n" +
-                    WakeRuntimeReport(this@MainActivity).readSummary() + "\n" + acousticCalibration.diagnostics() + "\n" + report))
+                    WakeRuntimeReport(this@MainActivity).readSummary() + "\n" + HandsFreeTrial.summary(this@MainActivity) + "\n" + acousticCalibration.diagnostics() + "\n" + report)
+                clip.description.extras = android.os.PersistableBundle().apply {
+                    putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+                }
+                getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
+                Toast.makeText(this@MainActivity, "Privacy-safe diagnostics copied", Toast.LENGTH_SHORT).show()
             }
         })
         layout.addView(Button(this).apply {
@@ -671,7 +657,7 @@ class MainActivity : Activity() {
                 item === modelButton || label.contains("reinstall") || label.contains("reset") ||
                     label.contains("stop wake") || label.contains("diagnostic") || label.contains("calibrate") || item === wakeButton -> "Advanced & diagnostics"
                 item === enrollmentButton || item === practiceButton || label.contains("sound cues") || label.contains("haptic") ||
-                    label.contains("voice cancellation") || label.contains("background wake") -> "Voice & feedback"
+                    label.contains("voice cancellation") || label.contains("background wake") || label.contains("hands-free") -> "Voice & feedback"
                 label.contains("connected controls") || label.contains("default assistant") ||
                     label.contains("alerts") -> "Permissions & connected controls"
                 label.contains("about") -> "Advanced & diagnostics"
@@ -790,7 +776,7 @@ class MainActivity : Activity() {
             5 -> { title = "Accurate timer alerts"; body = "Allow exact alarms if you want precise timer and reminder alerts. You can skip this."; action = "Open alarm permissions"; run = { openSystemSettings(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, true) } }
             6 -> { title = "Device settings controls"; body = "Optional: allow Friday to change supported settings such as brightness and rotation."; action = "Allow system settings changes"; run = { openSystemSettings(android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS, true) } }
             7 -> { title = "Media controls"; body = "Optional: Android notification-listener access is needed for supported media-session controls. Friday does not inspect notification text. Already granted access is detected automatically."; action = "Open media access"; setupSkip.text = "Continue"; run = { openMediaAccess() } }
-            else -> { title = "Ready to try Friday"; body = "Manual commands are available. Background Hey Friday is still a preview-only trial. Start it explicitly if you want to test it."; action = "Start background trial and finish"; run = { nextSetup(); startBackgroundTrial() } }
+            else -> { title = "Ready to try Friday"; body = "Test hands-free timers and brightness while your phone is awake and unlocked. Say “Hey Friday, set a timer for five minutes” or “Hey Friday, increase the brightness.” Other commands remain previews; outgoing communication still needs confirmation."; action = "Enable hands-free trial and finish"; run = { nextSetup(); startBackgroundTrial() } }
         }
         setupTitle.text = "Step ${step + 1} of 9 · $title"
         setupDetail.text = body
@@ -804,10 +790,18 @@ class MainActivity : Activity() {
         val permissions = arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
             .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (permissions.isNotEmpty()) { requestFor(106, *permissions.toTypedArray()); return }
+        if (getSystemService(android.app.NotificationManager::class.java)?.areNotificationsEnabled() != true) {
+            status.text = "Enable Friday notifications for background wake"; return
+        }
+        val session = HandsFreeTrial.begin(this) ?: run { status.text = "Could not enable hands-free trial"; return }
         try {
-            startForegroundService(Intent(this, BackgroundWakeService::class.java).setAction(BackgroundWakeService.START))
-            status.text = "Wake trial requested. Check the ongoing notification."
-        } catch (_: RuntimeException) { status.text = "Android could not start background listening" }
+            startForegroundService(Intent(this, BackgroundWakeService::class.java).setAction(BackgroundWakeService.START)
+                .putExtra("action-session", session))
+            status.text = "Hands-free timer and brightness trial requested. Check the ongoing notification."
+        } catch (_: RuntimeException) {
+            HandsFreeTrial.revoke(this)
+            status.text = "Android could not start background listening"
+        }
     }
 
     private fun beginVoiceTraining() {
@@ -815,6 +809,7 @@ class MainActivity : Activity() {
         if (wakeVault.installed() == null) { status.text = "Wake model not ready"; return }
         if (!permitted()) { requestFor(108, Manifest.permission.RECORD_AUDIO); return }
         hideConfirmation()
+        HandsFreeTrial.revoke(this)
         stopService(Intent(this, BackgroundWakeService::class.java))
         acousticCalibration.begin()
     }

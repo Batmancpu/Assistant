@@ -61,6 +61,9 @@ jobs:
           if [[ "$MODEL_PACK" == Friday-KWS-* ]]; then bash scripts/prepare-kws-pack.sh; fi
       - name: Prepare pinned offline installation payload
         run: bash scripts/prepare-bootstrap-models.sh
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Decode positive and negative synthetic speech with pinned production models
         run: |
           set -euo pipefail

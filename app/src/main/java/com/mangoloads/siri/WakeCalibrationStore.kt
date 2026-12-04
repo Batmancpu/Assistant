@@ -27,7 +27,7 @@ internal class WakeCalibrationStore(context: Context) {
     } catch (_: Exception) { WakeThresholds.BASELINE }
 
     fun save(threshold: Float) {
-        require(threshold in WakeThresholds.candidates && threshold != WakeThresholds.BASELINE)
+        require(threshold in WakeThresholds.candidates)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key(true))
         cipher.updateAAD(aad)

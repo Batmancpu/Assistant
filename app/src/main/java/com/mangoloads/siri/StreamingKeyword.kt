@@ -27,30 +27,46 @@ internal class StreamingKeyword(model: File, threshold: Float = WakeThresholds.B
         throw failure
     }
 
+    private var hitPending = false
+    private var closed = false
+
     override fun accept(samples: FloatArray, firstSample: Long): WakeDetection? {
+        check(!closed)
+        require(firstSample >= 0 && samples.isNotEmpty() && firstSample <= Long.MAX_VALUE - samples.size)
+        if (hitPending) return null
         stream.acceptWaveform(samples, 16000)
-        while (spotter.isReady(stream)) spotter.decode(stream)
-        val result = spotter.getResult(stream)
-        if (result.keyword != WakeConfig.RESULT_LABEL) return null
-        val lastToken = result.timestamps.lastOrNull() ?: return null
-        if (!lastToken.isFinite() || lastToken < 0) return null
-        // Token timestamps identify onsets; retain the last token's tail for the foreground trial.
-        val onsetSample = (lastToken * 16_000).toLong()
-        if (onsetSample >= firstSample + samples.size) return null
-        val phraseStart = result.timestamps.firstOrNull()?.takeIf { it.isFinite() && it >= 0 && it <= lastToken }
-            ?.let { (it * 16_000).toLong() }
-        return WakeDetection(onsetSample, android.os.SystemClock.elapsedRealtimeNanos(), phraseStart)
+        // Upstream v2.0.3 consumes/deduplicates results on subsequent decode calls.
+        // Read exactly once immediately after each decode; do not drain first.
+        val matched = KeywordDecodeLoop.firstHit(
+            { spotter.isReady(stream) }, { spotter.decode(stream) },
+            { spotter.getResult(stream).keyword }, WakeConfig.RESULT_LABEL)
+        if (!matched) return null
+        hitPending = true
+        val end = firstSample + samples.size
+        // Native silence resets change timestamp origin. Kotlin v2.0.3 omits
+        // start_time, so no native token timestamp can establish capture position.
+        // A bounded contiguous full-audio window is independent of that origin.
+        return WakeDetection(WakeCaptureWindow.start(end),
+            android.os.SystemClock.elapsedRealtimeNanos(), captureEndSample = end)
     }
 
-    override fun reset() = spotter.reset(stream)
+    override fun reset() {
+        check(!closed)
+        spotter.reset(stream)
+        hitPending = false
+    }
 
     /** Use a fresh stream so sample coordinates cannot leak between utterances. */
     fun nextUtterance() {
+        check(!closed)
         val next = spotter.createStream()
         stream.release()
         stream = next
+        hitPending = false
     }
     override fun close() {
+        if (closed) return
+        closed = true
         try { stream.release() } finally { spotter.release() }
     }
 }

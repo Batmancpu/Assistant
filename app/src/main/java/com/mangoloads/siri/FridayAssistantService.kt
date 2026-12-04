@@ -23,28 +23,65 @@ class FridayAssistantSessionService : VoiceInteractionSessionService() {
 }
 
 private class FridayAssistantSession(context: Context) : VoiceInteractionSession(context) {
+    private var card: FridayCard? = null
+    private var launchPending = false
+
     override fun onCreate() {
         super.onCreate()
         setDisabledShowContext(SHOW_WITH_ASSIST or SHOW_WITH_SCREENSHOT)
     }
 
     override fun onCreateContentView(): View = FridayCard(context).apply {
-        render(CardPhase.RESULT, title = "Friday")
+        card = this
+        render(CardPhase.RESULT, "Speak a command using Friday", title = "Friday")
         addControl(Button(context).apply {
-            text = "Open Friday"
-            setOnClickListener {
-                if (context.getSystemService(KeyguardManager::class.java)?.isDeviceLocked != false) {
-                    text = "Unlock the phone to open Friday"
-                    return@setOnClickListener
-                }
-                try {
-                    startAssistantActivity(Intent(context, MainActivity::class.java))
-                    hide()
-                } catch (_: RuntimeException) {
-                    text = "Open Friday from the launcher"
-                }
-            }
+            text = "Start listening"
+            setOnClickListener { openCommandTask() }
         })
+        addControl(Button(context).apply {
+            text = "Cancel"
+            setOnClickListener { hide() }
+        })
+    }
+
+    override fun onShow(args: Bundle?, showFlags: Int) {
+        super.onShow(args, showFlags)
+        // Only the system's gesture/button sources auto-start. Application and
+        // unknown sources require an explicit tap. Ignore caller-supplied args.
+        if ((showFlags and (SHOW_SOURCE_ASSIST_GESTURE or SHOW_SOURCE_PUSH_TO_TALK)) != 0) {
+            openCommandTask()
+        }
+    }
+
+    private fun openCommandTask() {
+        if (launchPending) return
+        val keyguard = context.getSystemService(KeyguardManager::class.java)
+        if (keyguard == null || keyguard.isDeviceLocked || keyguard.isKeyguardLocked) {
+            card?.render(CardPhase.ERROR, "Unlock the phone before using Friday")
+            return
+        }
+        launchPending = true
+        try {
+            val intent = Intent(context, AssistantCommandActivity::class.java)
+                .putExtra(AssistantCommandActivity.EXTRA_ISSUED, android.os.SystemClock.elapsedRealtime())
+            startAssistantActivity(intent)
+            // The assistant task owns the interaction now; never run a second
+            // recognizer in the system-bound service.
+            hide()
+        } catch (_: RuntimeException) {
+            launchPending = false
+            card?.render(CardPhase.ERROR, "Assistant launch unavailable. Open Friday from the launcher.")
+        }
+    }
+
+    override fun onHide() {
+        launchPending = false
+        super.onHide()
+    }
+
+    override fun onDestroy() {
+        card = null
+        super.onDestroy()
     }
 }
 

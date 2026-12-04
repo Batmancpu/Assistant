@@ -12,7 +12,10 @@ internal class FridayPower(private val context: Context) {
 
     fun setEnabled(enabled: Boolean): Boolean {
         val persisted = preferences.edit().putBoolean("manual-enabled", enabled).commit()
-        if (!enabled) context.stopService(Intent(context, BackgroundWakeService::class.java))
+        if (!enabled) {
+            HandsFreeTrial.revoke(context)
+            context.stopService(Intent(context, BackgroundWakeService::class.java))
+        }
         return persisted
     }
 

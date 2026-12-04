@@ -19,6 +19,7 @@ internal enum class TraceEvent(val fields: String) {
     STOP_REQUEST(""), SERVICE_START(""), STOP_REASON("code"), THERMAL("status"), LEASE("acquired"), MODEL_CHECK("passed"), MODEL_INIT("ms"), MODEL_INSTALL("finished,passed"),
     MIC_READY("bufferBytes,source,silenced"), MIC_SILENCED(""), AUDIO_MODE("mode"),
     AUDIO_READ_ERROR("code"), AUDIO_SUMMARY("samples,nonQuietFrames,peakPermille,partialReads,emptyReads"),
+    ACOUSTIC_CONTROL("loaded,asrTested,asrPassed,detectors,hitMask"), SIGNAL("samples,rmsPermille,dcPermille,zeroPermille,clipPermille,crossingPermille"),
     ENDPOINT("nativeEndpoint,quietMs,stableMs,hasText,hasCandidate,decision"),
     ASR_SUMMARY("decodedSteps,nonEmptyResults,resultChanges"), KWS_SUMMARY("decodedSteps,nonEmptyLabels,hits"),
     WAKE_HIT("retainedSamples"), WAKE_STATE("state,detections,previews,losses,queueMs,frames,nonQuietFrames,requests"),

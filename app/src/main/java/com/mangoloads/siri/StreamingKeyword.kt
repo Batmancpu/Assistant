@@ -6,7 +6,7 @@ import com.k2fsa.sherpa.onnx.OnlineModelConfig
 import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
 import java.io.File
 
-internal class StreamingKeyword(model: File) : KeywordDetector {
+internal class StreamingKeyword(model: File, threshold: Float = WakeThresholds.BASELINE) : KeywordDetector {
     private val spotter = KeywordSpotter(null, KeywordSpotterConfig(
         modelConfig = OnlineModelConfig(
             transducer = OnlineTransducerModelConfig(
@@ -19,7 +19,8 @@ internal class StreamingKeyword(model: File) : KeywordDetector {
             provider = "cpu",
             modelType = "zipformer2"
         ),
-        keywordsFile = File(model, "keywords.txt").path
+        keywordsFile = File(model, "keywords.txt").path,
+        keywordsThreshold = threshold
     ))
     private val stream = try { spotter.createStream() } catch (failure: Throwable) {
         spotter.release()

@@ -53,10 +53,15 @@ class MainActivity : Activity() {
     }
     private val confirmation = ManualCommandConfirmation()
     private val communications by lazy {
-        CommunicationFlow(this, { canUseFriday() && power.enabled && !thermallyLimited }) { status.text = it }
+        CommunicationFlow(this, { canUseFriday() && power.enabled && !thermallyLimited },
+            { vault.installed()?.takeIf(vault::verify) }) { status.text = it }
     }
     private val reminders by lazy { ReminderPanel(this, ::canUseFriday) { status.text = it } }
     private val timers by lazy { TimerPanel(this, ::canUseFriday) { status.text = it } }
+    private val acousticCalibration by lazy {
+        AcousticCalibrationPanel(this, { canUseFriday() && power.enabled && !thermallyLimited },
+            { wakeVault.installed()?.takeIf(wakeVault::verify) }) { status.text = it }
+    }
     private val hardware by lazy { HardwareActions(this) }
     private val controls by lazy { NativeControls(this) }
     private lateinit var cameraActivation: ManualActivationView
@@ -215,6 +220,28 @@ class MainActivity : Activity() {
             }
         }
         layout.addView(enrollmentButton)
+        layout.addView(Button(this).apply {
+            text = "Calibrate wake threshold"
+            setOnClickListener {
+                if (!canUseFriday() || !power.enabled || importing || workerActive || thermallyLimited) return@setOnClickListener
+                if (wakeVault.installed() == null) {
+                    status.text = "Wake model unavailable"
+                } else if (!permitted()) {
+                    requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 108)
+                } else {
+                    hideConfirmation()
+                    acousticCalibration.begin()
+                }
+            }
+        })
+        layout.addView(Button(this).apply {
+            text = "Stop wake calibration"
+            setOnClickListener { if (canUseFriday()) acousticCalibration.cancel() }
+        })
+        layout.addView(Button(this).apply {
+            text = "Reset wake threshold"
+            setOnClickListener { if (canUseFriday()) acousticCalibration.reset() }
+        })
         status = TextView(this).apply { textSize = 18f; text = "Idle"; isSaveEnabled = false }
         layout.addView(status)
         powerButton = Button(this).apply {
@@ -301,6 +328,17 @@ class MainActivity : Activity() {
                     } catch (_: android.content.ActivityNotFoundException) {
                         status.text = "Exact timing settings unavailable"
                     }
+                }
+            }
+        })
+        layout.addView(Button(this).apply {
+            val prefs = getSharedPreferences("friday-feedback", MODE_PRIVATE)
+            fun render() { text = if (prefs.getBoolean("voice-cancel", false)) "Voice cancellation on" else "Voice cancellation off" }
+            render()
+            setOnClickListener {
+                if (canUseFriday()) {
+                    prefs.edit().putBoolean("voice-cancel", !prefs.getBoolean("voice-cancel", false)).apply()
+                    render()
                 }
             }
         })
@@ -661,6 +699,7 @@ class MainActivity : Activity() {
     }
 
     private fun suspendCapture(message: String) {
+        acousticCalibration.cancel()
         hardware.clearContext()
         communications.clear()
         hideConfirmation()
@@ -713,6 +752,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        acousticCalibration.cancel()
         feedback.pause()
         hardware.clearContext()
         timers.pause()
@@ -789,7 +829,7 @@ class MainActivity : Activity() {
                 val init = SystemClock.elapsedRealtime()
                 val engine = StreamingSpeech(model)
                 speech = engine
-                keyword = wakeModel?.let(::StreamingKeyword)
+                keyword = wakeModel?.let { StreamingKeyword(it, WakeCalibrationStore(this).threshold()) }
                 initMs = SystemClock.elapsedRealtime() - init
                 if (!gate.current(t) || !permitted()) return@Thread
                 val min = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)

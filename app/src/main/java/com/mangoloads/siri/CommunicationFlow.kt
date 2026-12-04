@@ -20,12 +20,14 @@ import android.widget.EditText
 internal class CommunicationFlow(
     private val activity: Activity,
     private val allowed: () -> Boolean,
+    private val cancelModel: () -> java.io.File?,
     private val report: (String) -> Unit
 ) {
     private val confirmation = CommunicationConfirmation()
     private var pickerChannel: CommunicationChannel? = null
     private var selected: Pair<CommunicationChannel, Uri>? = null
     private var dialog: AlertDialog? = null
+    private var voiceMonitor: VoiceCancelMonitor? = null
 
     fun pick(channel: CommunicationChannel) {
         if (!allowed()) return
@@ -118,10 +120,12 @@ internal class CommunicationFlow(
             .setView(ScrollView(activity).apply { addView(card) })
             .setNegativeButton("Cancel") { _, _ -> confirmation.cancel() }
             .setPositiveButton(destination) { _, _ ->
-                val confirmed = confirmation.consume(pending, SystemClock.elapsedRealtime(), allowed())
+                val confirmed = confirmation.consume(pending, SystemClock.elapsedRealtime(),
+                    allowed() && voiceMonitor?.cancelledBySpeech != true)
                 if (confirmed == null) report("Communication review expired") else handoff(confirmed)
             }.create()
         review.setOnCancelListener { confirmation.cancel() }
+        review.setOnDismissListener { stopVoiceMonitor() }
         show(review)
         review.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(
             if ((activity.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
@@ -131,6 +135,26 @@ internal class CommunicationFlow(
             val offset = (16 * activity.resources.displayMetrics.density).toInt()
             attributes = attributes.apply { y = offset }
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        }
+        val voiceEnabled = activity.getSharedPreferences("friday-feedback", android.content.Context.MODE_PRIVATE)
+            .getBoolean("voice-cancel", false)
+        if (voiceEnabled && activity.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            val monitor = VoiceCancelMonitor(activity, cancelModel)
+            voiceMonitor = monitor
+            monitor.start({ active ->
+                if (dialog === review && review.isShowing) {
+                    card.render(CardPhase.CONFIRMATION,
+                        "${recipient.name}\n${recipient.number}$detail\n\n$instruction" +
+                            if (active) "\n\nListening for Cancel" else "", channel.label)
+                }
+            }, {
+                if (dialog === review && review.isShowing && allowed()) {
+                    confirmation.cancel()
+                    review.dismiss()
+                    report("Communication cancelled")
+                }
+            })
         }
         review.window?.decorView?.postDelayed({
             if (dialog === review && review.isShowing) {
@@ -185,7 +209,13 @@ internal class CommunicationFlow(
         next.show()
     }
 
+    private fun stopVoiceMonitor() {
+        voiceMonitor?.stop()
+        voiceMonitor = null
+    }
+
     fun pause() {
+        stopVoiceMonitor()
         confirmation.cancel()
         dialog?.dismiss()
         dialog = null

@@ -104,7 +104,7 @@ class BackgroundWakeService : Service() {
     }
 
     private fun listen(wake: File, asr: File) {
-        val detector = StreamingKeyword(wake)
+        val detector = StreamingKeyword(wake, WakeCalibrationStore(this).threshold())
         val minimum = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         var history = PcmRing(16_000)
         var reader: Thread? = null

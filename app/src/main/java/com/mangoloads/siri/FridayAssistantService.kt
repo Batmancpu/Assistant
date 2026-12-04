@@ -46,6 +46,7 @@ private class FridayAssistantSession(context: Context) : VoiceInteractionSession
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
+        FridayTrace.event(context, TraceSource.NATIVE, TraceEvent.ASSISTANT_SHOW, ((showFlags and (SHOW_SOURCE_ASSIST_GESTURE or SHOW_SOURCE_PUSH_TO_TALK)) != 0).bit())
         // Only the system's gesture/button sources auto-start. Application and
         // unknown sources require an explicit tap. Ignore caller-supplied args.
         if ((showFlags and (SHOW_SOURCE_ASSIST_GESTURE or SHOW_SOURCE_PUSH_TO_TALK)) != 0) {
@@ -57,6 +58,7 @@ private class FridayAssistantSession(context: Context) : VoiceInteractionSession
         if (launchPending) return
         val keyguard = context.getSystemService(KeyguardManager::class.java)
         if (keyguard == null || keyguard.isDeviceLocked || keyguard.isKeyguardLocked) {
+            FridayTrace.event(context, TraceSource.NATIVE, TraceEvent.ASSISTANT_LAUNCH, 0L)
             card?.render(CardPhase.ERROR, "Unlock the phone before using Friday")
             return
         }
@@ -66,10 +68,13 @@ private class FridayAssistantSession(context: Context) : VoiceInteractionSession
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
                 .putExtra(AssistantCommandActivity.EXTRA_ISSUED, android.os.SystemClock.elapsedRealtime())
             startAssistantActivity(intent)
+            FridayTrace.event(context, TraceSource.NATIVE, TraceEvent.ASSISTANT_LAUNCH, 1L)
             // The assistant task owns the interaction now; never run a second
             // recognizer in the system-bound service.
             hide()
-        } catch (_: RuntimeException) {
+        } catch (e: RuntimeException) {
+            FridayTrace.exception(context, TraceSource.NATIVE, e, 1L)
+            FridayTrace.event(context, TraceSource.NATIVE, TraceEvent.ASSISTANT_LAUNCH, 0L)
             launchPending = false
             card?.render(CardPhase.ERROR, "Assistant launch unavailable. Open Friday from the launcher.")
         }

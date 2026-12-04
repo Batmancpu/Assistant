@@ -31,7 +31,7 @@
         <activity android:name=".MainActivity" android:exported="true" android:theme="@style/FridayLaunchTheme">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>
-        <activity android:name=".AssistantCommandActivity" android:exported="false" android:theme="@style/FridayLaunchTheme" android:excludeFromRecents="true"/>
+        <activity android:name=".AssistantCommandActivity" android:exported="false" android:theme="@style/FridayLaunchTheme" android:taskAffinity="com.mangoloads.siri.assistant.command" android:excludeFromRecents="true"/>
         <service android:name=".FridayTileService" android:label="Friday"
             android:icon="@drawable/ic_friday_tile" android:exported="true"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">

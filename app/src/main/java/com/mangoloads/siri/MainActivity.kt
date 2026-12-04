@@ -464,7 +464,7 @@ class MainActivity : Activity() {
                     "Wake model provisioned: ${wakeVault.installed() != null}\nDefault assistant: ${assistantSelected()}\n" +
                     "Notifications: ${checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED}\n" +
                     "Exact alarms: ${getSystemService(android.app.AlarmManager::class.java)?.canScheduleExactAlarms() == true}\n" +
-                    "Write settings: ${android.provider.Settings.System.canWrite(this)}\nMedia access: ${mediaAccessGranted()}\n" +
+                    "Write settings: ${android.provider.Settings.System.canWrite(this@MainActivity)}\nMedia access: ${mediaAccessGranted()}\n" +
                     "Wake threshold: ${WakeCalibrationStore(this@MainActivity).threshold()}\n" +
                     "Friday enabled: ${power.enabled}; setup step: $setupStep\n" +
                     WakeRuntimeReport(this@MainActivity).readSummary() + "\n" + HandsFreeTrial.summary(this@MainActivity) + "\n" + acousticCalibration.diagnostics() + "\n" + report)

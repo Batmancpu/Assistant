@@ -28,7 +28,7 @@ import android.os.SystemClock
 import android.widget.*
 import java.io.File
 
-/** Foreground benchmark only. No transcript persistence, display, or action execution. */
+/** Local assistant surface. Setup and permission navigation remain separate from recognition authority. */
 class MainActivity : Activity() {
     private val models by lazy { WakeModelFiles(this) }
     private val vault get() = models.asr
@@ -38,6 +38,20 @@ class MainActivity : Activity() {
     private lateinit var wakeButton: Button
     private lateinit var enrollmentButton: Button
     private var enrollment: WakeEnrollment? = null
+    private val setupPrefs by lazy { getSharedPreferences("friday-guided-setup", MODE_PRIVATE) }
+    private lateinit var setupPanel: LinearLayout
+    private lateinit var homePanel: LinearLayout
+    private lateinit var setupTitle: TextView
+    private lateinit var setupDetail: TextView
+    private lateinit var setupPrimary: Button
+    private lateinit var setupSkip: Button
+    private lateinit var setupProgress: ProgressBar
+    private var pendingPermissionAction = 0
+    private var permissionInFlight = false
+    private var roleNotice: String? = null
+    private var setupTrainingFinished = false
+    private val setupStep get() = setupPrefs.getInt("step", 0).coerceIn(0, 9)
+    private fun nextSetup() { setupPrefs.edit().putInt("step", (setupStep + 1).coerceAtMost(9)).apply(); renderSetup() }
     private var importing = false
     private var bootstrapAvailable = false
     private var bootstrapStatus: String? = null
@@ -60,7 +74,8 @@ class MainActivity : Activity() {
     private val timers by lazy { TimerPanel(this, ::canUseFriday) { status.text = it } }
     private val acousticCalibration by lazy {
         AcousticCalibrationPanel(this, { canUseFriday() && power.enabled && !thermallyLimited },
-            { wakeVault.installed()?.takeIf(wakeVault::verify) }) { status.text = it }
+            { wakeVault.installed()?.takeIf(wakeVault::verify) }, { message -> status.text = message },
+            { setupTrainingFinished = true; setupPrefs.edit().putBoolean("training-completed", true).apply(); renderSetup() })
     }
     private val hardware by lazy { HardwareActions(this) }
     private val controls by lazy { NativeControls(this) }
@@ -115,7 +130,7 @@ class MainActivity : Activity() {
         locked = page()
         locked.addView(identityMark(96))
         locked.addView(TextView(this).apply { text = "Friday"; textSize = 24f })
-        lockStatus = TextView(this).apply { text = "Unlock Friday to use the offline benchmark." }
+        lockStatus = TextView(this).apply { text = "Unlock Friday to continue securely." }
         locked.addView(lockStatus)
         locked.addView(Button(this).apply { text = "Unlock Friday"; setOnClickListener { unlock() } })
         content = page()
@@ -125,16 +140,16 @@ class MainActivity : Activity() {
         cameraActivation = ManualActivationView(this).apply {
             onActivate {
                 if (canUseFriday() && !workerActive && !importing) {
-                    if (permitted()) start() else requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 100)
+                    if (permitted()) start() else requestFor(110, Manifest.permission.RECORD_AUDIO)
                 }
             }
         }
         layout.addView(cameraActivation, LinearLayout.LayoutParams(-1, -2))
         interactionCard = FridayCard(this).apply { clear() }
         layout.addView(interactionCard, LinearLayout.LayoutParams(-1, -2))
-        layout.addView(TextView(this).apply { text = "Friday · audio benchmark"; textSize = 24f })
+        layout.addView(TextView(this).apply { text = "Friday"; textSize = 26f; setAccessibilityHeading(true) })
         layout.addView(TextView(this).apply {
-            text = "English only. Tap to test, then speak after Ready. Review the matched command and tap to request the handoff. Voice alone cannot execute it."
+            text = "Private, on-device assistance. Some actions require review; background wake is a preview trial."
             textSize = 16f
         })
         button = Button(this).apply { text = "Start listening"; setOnClickListener {
@@ -143,7 +158,7 @@ class MainActivity : Activity() {
                 token?.let { gate.cancel(it) }; status.text = "Cancelling"; isEnabled = false
                 showCard(CardPhase.CANCELLED, "", dismiss = true)
             } else if (!permitted()) {
-                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 100)
+                requestFor(110, Manifest.permission.RECORD_AUDIO)
             } else start()
         } }
         layout.addView(button)
@@ -196,7 +211,7 @@ class MainActivity : Activity() {
                 } else if (permitted()) {
                     start(wakeTest = true, drill = enrollment)
                 } else {
-                    requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 100)
+                    requestFor(111, Manifest.permission.RECORD_AUDIO)
                 }
             }
         }
@@ -212,7 +227,7 @@ class MainActivity : Activity() {
                 val permissions = arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
                     .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
                 if (permissions.isNotEmpty()) {
-                    requestPermissions(permissions.toTypedArray(), 106)
+                    requestFor(106, *permissions.toTypedArray())
                     return@setOnClickListener
                 }
                 try {
@@ -226,10 +241,7 @@ class MainActivity : Activity() {
         })
         enrollmentButton = Button(this).apply {
             setOnClickListener {
-                if (!canUseFriday() || workerActive) return@setOnClickListener
-                enrollment = if (enrollment == null) WakeEnrollment() else null
-                status.text = enrollment?.instruction ?: "Wake enrollment stopped"
-                renderModel()
+                beginVoiceTraining()
             }
         }
         layout.addView(enrollmentButton)
@@ -240,7 +252,7 @@ class MainActivity : Activity() {
                 if (wakeVault.installed() == null) {
                     status.text = "Wake model unavailable"
                 } else if (!permitted()) {
-                    requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 108)
+                    requestFor(108, Manifest.permission.RECORD_AUDIO)
                 } else {
                     hideConfirmation()
                     acousticCalibration.begin()
@@ -294,7 +306,7 @@ class MainActivity : Activity() {
             setOnClickListener {
                 if (!canUseFriday() || !power.enabled || thermallyLimited || workerActive) return@setOnClickListener
                 if (!permitted()) {
-                    requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 100)
+                    requestFor(112, Manifest.permission.RECORD_AUDIO)
                     return@setOnClickListener
                 }
                 try {
@@ -345,7 +357,7 @@ class MainActivity : Activity() {
             setOnClickListener {
                 if (!canUseFriday()) return@setOnClickListener
                 if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 107)
+                    requestFor(107, Manifest.permission.POST_NOTIFICATIONS)
                 } else {
                     try {
                         startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
@@ -392,13 +404,7 @@ class MainActivity : Activity() {
             text = "Set default assistant"
             setOnClickListener {
                 if (!canUseFriday()) return@setOnClickListener
-                val roles = getSystemService(RoleManager::class.java)
-                when {
-                    roles == null || !roles.isRoleAvailable(RoleManager.ROLE_ASSISTANT) ->
-                        status.text = "Assistant selection unavailable"
-                    roles.isRoleHeld(RoleManager.ROLE_ASSISTANT) -> status.text = "Friday is the selected assistant"
-                    else -> startActivityForResult(roles.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT), 301)
-                }
+                requestAssistantRole()
             }
         })
         confirmationButton = Button(this).apply {
@@ -536,9 +542,10 @@ class MainActivity : Activity() {
             }
         })
         about.addView(Button(this).apply {
-            text = "Back to benchmark"
+            text = "Back to Friday"
             setOnClickListener { if (canUseFriday()) renderAccess() }
         })
+        organizeHome(layout, identityMark(64))
         pages.addView(locked)
         pages.addView(content)
         pages.addView(about)
@@ -561,6 +568,243 @@ class MainActivity : Activity() {
 
     private var noticeDialog: android.app.AlertDialog? = null
 
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
+    private fun rounded(fill: Int, radius: Int = 16, stroke: Int? = null) =
+        android.graphics.drawable.GradientDrawable().apply {
+            setColor(fill); cornerRadius = dp(radius).toFloat()
+            stroke?.let { setStroke(dp(1), it) }
+        }
+
+    private fun styleAction(view: Button, primary: Boolean = false) {
+        view.isAllCaps = false
+        view.textSize = 15f
+        view.minHeight = dp(48)
+        view.setPadding(dp(16), dp(8), dp(16), dp(8))
+        val normal = rounded(if (primary) 0xff203957.toInt() else 0xffedf1f5.toInt(), 14)
+        val disabled = rounded(0xffe4e7eb.toInt(), 14)
+        view.background = android.graphics.drawable.StateListDrawable().apply {
+            addState(intArrayOf(-android.R.attr.state_enabled), disabled)
+            addState(intArrayOf(), android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x223b6b9f), normal, null))
+        }
+        view.setTextColor(android.content.res.ColorStateList(
+            arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+            intArrayOf(0xff69717c.toInt(), if (primary) 0xffffffff.toInt() else 0xff233347.toInt())))
+        view.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) }
+    }
+
+    private fun organizeHome(layout: LinearLayout, mark: ImageView) {
+        val existing = (0 until layout.childCount).map { layout.getChildAt(it) }
+        layout.removeAllViews()
+        layout.setBackgroundColor(0xfff7f9fc.toInt())
+        layout.addView(cameraActivation, LinearLayout.LayoutParams(-1, -2))
+        layout.addView(interactionCard, LinearLayout.LayoutParams(-1, -2))
+        layout.addView(status.apply {
+            textSize = 15f
+            setTextColor(0xff34465b.toInt())
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = rounded(0xffe7eef5.toInt(), 14)
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+        setupPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(20), dp(18), dp(12))
+            background = rounded(0xffffffff.toInt(), 22, 0xffdce4ed.toInt())
+        }
+        setupPanel.addView(mark)
+        setupProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 9 }
+        setupPanel.addView(setupProgress, LinearLayout.LayoutParams(-1, dp(12)).apply { topMargin = dp(14) })
+        setupTitle = TextView(this).apply { textSize = 25f; setTextColor(0xff17283b.toInt()); setAccessibilityHeading(true) }
+        setupPanel.addView(setupTitle, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        setupDetail = TextView(this).apply { textSize = 16f; setTextColor(0xff415269.toInt()); setPadding(0, dp(12), 0, dp(18)) }
+        setupPanel.addView(setupDetail)
+        setupPrimary = Button(this); styleAction(setupPrimary, true); setupPanel.addView(setupPrimary)
+        setupSkip = Button(this); styleAction(setupSkip); setupPanel.addView(setupSkip)
+        layout.addView(setupPanel)
+        homePanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val hero = TextView(this).apply {
+            text = "Friday"
+            textSize = 30f
+            setTextColor(0xff182b41.toInt())
+            setAccessibilityHeading(true)
+        }
+        homePanel.addView(hero)
+        homePanel.addView(TextView(this).apply {
+            text = "Your private, offline assistant"
+            textSize = 16f; setTextColor(0xff526379.toInt()); setPadding(0, 0, 0, dp(18))
+        })
+        styleAction(button, true); homePanel.addView(button)
+        styleAction(powerButton); homePanel.addView(powerButton)
+        val groups = linkedMapOf<String, MutableList<Button>>(
+            "Everyday actions" to mutableListOf(), "Voice & feedback" to mutableListOf(),
+            "Permissions & connected controls" to mutableListOf(), "Advanced & diagnostics" to mutableListOf())
+        existing.filterIsInstance<Button>().filter { it !== button && it !== powerButton }.forEach { item ->
+            val label = item.text.toString().lowercase()
+            val category = when {
+                item === modelButton || label.contains("reinstall") || label.contains("reset") ||
+                    label.contains("stop wake") || label.contains("diagnostic") || item === wakeButton -> "Advanced & diagnostics"
+                item === enrollmentButton || item === practiceButton || label.contains("calibrate") ||
+                    label.contains("sound cues") || label.contains("haptic") ||
+                    label.contains("voice cancellation") || label.contains("background wake") -> "Voice & feedback"
+                label.contains("connected controls") || label.contains("default assistant") ||
+                    label.contains("alerts") -> "Permissions & connected controls"
+                label.contains("about") -> "Advanced & diagnostics"
+                else -> "Everyday actions"
+            }
+            groups.getValue(category).add(item)
+        }
+        groups.forEach { (title, items) ->
+            val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+            val header = Button(this).apply {
+                text = "$title  +"
+                setOnClickListener {
+                    val open = panel.visibility != View.VISIBLE
+                    panel.visibility = if (open) View.VISIBLE else View.GONE
+                    text = if (open) "$title  −" else "$title  +"
+                }
+            }
+            styleAction(header)
+            homePanel.addView(header)
+            items.forEach { styleAction(it); panel.addView(it) }
+            homePanel.addView(panel)
+        }
+        homePanel.addView(Button(this).apply {
+            text = "Review guided setup"
+            styleAction(this)
+            setOnClickListener { setupPrefs.edit().putInt("step", 0).apply(); renderSetup() }
+        })
+        layout.addView(homePanel)
+        renderSetup()
+    }
+
+    private fun assistantSelected(): Boolean = try {
+        getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_ASSISTANT) == true
+    } catch (_: RuntimeException) { false }
+
+    private fun requestAssistantRole() {
+        if (!canUseFriday()) return
+        try {
+            val roles = getSystemService(RoleManager::class.java)
+            if (assistantSelected()) {
+                status.text = "Friday is your default assistant"; renderSetup(); return
+            }
+            if (roles?.isRoleAvailable(RoleManager.ROLE_ASSISTANT) == true) {
+                startActivityForResult(roles.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT), 301)
+            } else {
+                startActivity(Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS))
+            }
+        } catch (_: RuntimeException) { status.text = "Assistant selection unavailable. Continue or choose it in Android Settings." }
+    }
+
+    private fun openSystemSettings(action: String, packageSpecific: Boolean = false) {
+        if (!canUseFriday()) return
+        try {
+            val intent = Intent(action)
+            if (packageSpecific) intent.data = Uri.parse("package:$packageName")
+            startActivity(intent)
+        } catch (_: RuntimeException) { status.text = "This settings screen is unavailable on this device." }
+    }
+
+    private fun renderSetup() {
+        if (!::setupPanel.isInitialized || !::setupPrimary.isInitialized || !::homePanel.isInitialized) return
+        var step = setupStep
+        // Advance granted permissions only from live system state, never from an assumed result.
+        while (when (step) {
+                0 -> vault.installed() != null && wakeVault.installed() != null
+                1 -> permitted()
+                2 -> assistantSelected()
+                3 -> checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                4 -> setupTrainingFinished || setupPrefs.getBoolean("training-completed", false)
+                5 -> getSystemService(android.app.AlarmManager::class.java)?.canScheduleExactAlarms() == true
+                6 -> android.provider.Settings.System.canWrite(this)
+                else -> false
+            }) step++
+        if (step != setupStep) setupPrefs.edit().putInt("step", step).apply()
+        setupPanel.visibility = if (step < 9) View.VISIBLE else View.GONE
+        homePanel.visibility = if (step >= 9) View.VISIBLE else View.GONE
+        setupProgress.progress = step
+        if (step >= 9) return
+        setupSkip.visibility = if (step == 0) View.GONE else View.VISIBLE
+        setupSkip.text = if (step == 8) "Finish without background trial" else "Not now"
+        setupSkip.setOnClickListener { if (canUseFriday()) nextSetup() }
+        setupPrimary.isEnabled = !importing && !workerActive
+        val title: String
+        val body: String
+        val action: String
+        val run: () -> Unit
+        when (step) {
+            0 -> { title = "Prepare offline models"; body = "Friday verifies the included speech models. No internet is needed. Existing models are kept."; action = if (importing) "Preparing…" else "Prepare models"; run = { if (bootstrapAvailable) provisionBundledModels() else choosePack(201) } }
+            1 -> { title = "Allow microphone"; body = "Friday needs the microphone to hear your commands and train Hey Friday. Audio stays on this device."; action = "Allow microphone"; run = { requestFor(109, Manifest.permission.RECORD_AUDIO) } }
+            2 -> { title = "Default assistant"; body = "Choose Friday in Android’s assistant selection. You may need to unlock Friday again when you return. You can also continue without changing your default."; action = "Choose Friday"; run = { requestAssistantRole() } }
+            3 -> { title = "Enable notifications"; body = "Notifications show background wake status and deliver timer and reminder alerts."; action = "Allow notifications"; run = { requestFor(109, Manifest.permission.POST_NOTIFICATIONS) } }
+            4 -> { title = "Teach Hey Friday"; body = "Complete 20 practice recordings and 10 validation trials. Follow the guided prompts and speak only when recording begins. This calibrates wake sensitivity; it does not retrain the speech model."; action = "Start voice training"; run = { beginVoiceTraining() } }
+            5 -> { title = "Accurate timer alerts"; body = "Allow exact alarms if you want precise timer and reminder alerts. You can skip this."; action = "Open alarm permissions"; run = { openSystemSettings(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, true) } }
+            6 -> { title = "Device settings controls"; body = "Optional: allow Friday to change supported settings such as brightness and rotation."; action = "Allow system settings changes"; run = { openSystemSettings(android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS, true) } }
+            7 -> { title = "Media controls"; body = "Optional media-session access enables supported playback controls. Friday does not read notification text. Return here after selecting Friday, then continue."; action = "Open media access"; setupSkip.text = "Continue"; run = { openSystemSettings(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) } }
+            else -> { title = "Ready to try Friday"; body = "Manual commands are available. Background Hey Friday is still a preview-only trial. Start it explicitly if you want to test it."; action = "Start background trial and finish"; run = { nextSetup(); startBackgroundTrial() } }
+        }
+        setupTitle.text = "Step ${step + 1} of 9 · $title"
+        setupDetail.text = body
+        setupPrimary.text = action
+        setupPrimary.setOnClickListener { if (canUseFriday()) run() }
+    }
+
+    private fun startBackgroundTrial() {
+        if (!canUseFriday() || !power.enabled || importing || workerActive || thermallyLimited) return
+        if (vault.installed() == null || wakeVault.installed() == null) { status.text = "Offline models are not ready"; return }
+        val permissions = arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
+            .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (permissions.isNotEmpty()) { requestFor(106, *permissions.toTypedArray()); return }
+        try {
+            startForegroundService(Intent(this, BackgroundWakeService::class.java).setAction(BackgroundWakeService.START))
+            status.text = "Wake trial requested. Check the ongoing notification."
+        } catch (_: RuntimeException) { status.text = "Android could not start background listening" }
+    }
+
+    private fun beginVoiceTraining() {
+        if (!canUseFriday() || !power.enabled || workerActive || importing || thermallyLimited) return
+        if (wakeVault.installed() == null) { status.text = "Wake model not ready"; return }
+        if (!permitted()) { requestFor(108, Manifest.permission.RECORD_AUDIO); return }
+        hideConfirmation()
+        acousticCalibration.begin()
+    }
+
+    private fun requestFor(code: Int, vararg permissions: String) {
+        if (!canUseFriday() || permissionInFlight || permissions.isEmpty()) return
+        permissionInFlight = true
+        pendingPermissionAction = 0
+        try { requestPermissions(arrayOf(*permissions), code) }
+        catch (_: RuntimeException) { permissionInFlight = false; status.text = "Permission request unavailable" }
+    }
+
+    @Deprecated("Platform Activity callback")
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        permissionInFlight = false
+        val granted = permissions.isNotEmpty() && permissions.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+        pendingPermissionAction = if (granted) requestCode else 0
+        if (canUseFriday()) {
+            status.text = if (granted) "Permission granted" else "Permission not granted. Retry or open Android app permissions."
+            renderSetup()
+            resumePermissionAction()
+        } else if (!granted) roleNotice = "Permission not granted. Retry from setup."
+    }
+
+    private fun resumePermissionAction() {
+        if (!canUseFriday() || permissionInFlight) return
+        val action = pendingPermissionAction
+        pendingPermissionAction = 0
+        when (action) {
+            106 -> startBackgroundTrial()
+            108 -> beginVoiceTraining()
+            110 -> if (permitted()) start()
+            111 -> if (permitted()) start(wakeTest = true, drill = enrollment)
+            112 -> if (permitted()) practiceButton.performClick()
+        }
+        renderSetup()
+    }
+
     private val buildVersion: String
         get() = packageManager.getPackageInfo(packageName, 0).let { "${it.versionName} (${it.longVersionCode})" }
 
@@ -570,7 +814,9 @@ class MainActivity : Activity() {
         about.visibility = View.GONE
         if (access.unlocked) {
             bootstrapStatus?.let { status.text = it }
+            roleNotice?.let { status.text = it; roleNotice = null }
             renderModel()
+            resumePermissionAction()
         }
     }
 
@@ -583,6 +829,11 @@ class MainActivity : Activity() {
         }
         if (requestCode == CommunicationFlow.REQUEST_CONTACT) {
             communications.receive(resultCode, data)
+            return
+        }
+        if (requestCode == 301) {
+            roleNotice = if (assistantSelected()) "Friday is your default assistant" else "Assistant not selected. Retry or continue without it."
+            if (canUseFriday()) { status.text = roleNotice; roleNotice = null; renderSetup() }
             return
         }
         if (resultCode != RESULT_OK) return
@@ -625,10 +876,11 @@ class MainActivity : Activity() {
         }
         enrollmentButton.visibility = if (ready && wakeVault.installed() != null) View.VISIBLE else View.GONE
         enrollmentButton.isEnabled = enabled && !workerActive && !importing
-        enrollmentButton.text = if (enrollment == null) "Start wake enrollment" else "Stop wake enrollment"
+        enrollmentButton.text = "Train Hey Friday"
         practiceButton.isEnabled = enabled && ready && !workerActive && !importing
         cameraActivation.setAvailable(enabled && ready && !importing && !workerActive)
         if (!workerActive) button.isEnabled = enabled && ready && !importing
+        renderSetup()
     }
 
     private fun provisionBundledModels() {
@@ -783,6 +1035,7 @@ class MainActivity : Activity() {
         feedback.prepare()
         timers.resume()
         powerChanged()
+        if (canUseFriday()) resumePermissionAction()
     }
 
     private fun showCard(phase: CardPhase, detail: String, dismiss: Boolean = false) {
@@ -820,8 +1073,8 @@ class MainActivity : Activity() {
         noticeDialog?.dismiss()
         noticeDialog = null
         gate.disable(StopReason.LIFECYCLE)
-        status.text = "Idle"
-        lockStatus.text = "Unlock Friday to use the offline benchmark."
+        status.text = "Ready when unlocked"
+        lockStatus.text = "Unlock Friday to continue securely."
         renderAccess()
         super.onPause()
     }

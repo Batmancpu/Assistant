@@ -19,7 +19,9 @@ class AssistantCommandActivity : MainActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus || !pendingActivation) return
         pendingActivation = false
-        if (fresh(issuedAt, SystemClock.elapsedRealtime())) activateFromSystemAssistant()
+        val current = fresh(issuedAt, SystemClock.elapsedRealtime())
+        FridayTrace.event(this, TraceSource.NATIVE, TraceEvent.ASSISTANT_FOCUS, current.bit())
+        if (current) activateFromSystemAssistant()
     }
 
     companion object {

@@ -1260,6 +1260,7 @@ open class MainActivity : Activity() {
             var captured = 0L
             var nonQuiet = 0L
             var highestPeak = 0f
+            val signal = CaptureSignal()
             val reads = PcmReadPolicy(pcm.size)
             var stage = 1L
             var outcome = "Cancelled"
@@ -1299,13 +1300,16 @@ open class MainActivity : Activity() {
                 val engine = StreamingSpeech(model)
                 speech = engine
                 keyword = wakeModel?.let { StreamingKeyword(it, WakeCalibrationStore(this).threshold()) }
+                if (!AcousticControl.check(this, source, engine, listOfNotNull(keyword as? StreamingKeyword))) {
+                    gate.fail(t, StopReason.ENGINE_FAILURE); outcome = "Offline speech control failed — copy diagnostics"; return@Thread
+                }
                 initMs = SystemClock.elapsedRealtime() - init
                 FridayTrace.event(this, source, TraceEvent.MODEL_INIT, initMs)
                 stage = 4L
                 if (!gate.current(t) || !permitted()) return@Thread
                 val min = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
                 require(min > 0)
-                val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000,
+                val rec = AudioRecord(MediaRecorder.AudioSource.MIC, 16000,
                     AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, 6400))
                 mic = rec
                 check(rec.state == AudioRecord.STATE_INITIALIZED)
@@ -1327,7 +1331,7 @@ open class MainActivity : Activity() {
                 }
                 rec.startRecording()
                 check(rec.recordingState == AudioRecord.RECORDSTATE_RECORDING)
-                FridayTrace.event(this, source, TraceEvent.MIC_READY, maxOf(min, 6400).toLong(), MediaRecorder.AudioSource.VOICE_RECOGNITION.toLong(), (rec.activeRecordingConfiguration?.isClientSilenced == true).bit())
+                FridayTrace.event(this, source, TraceEvent.MIC_READY, maxOf(min, 6400).toLong(), MediaRecorder.AudioSource.MIC.toLong(), (rec.activeRecordingConfiguration?.isClientSilenced == true).bit())
                 if (!gate.capturing(t)) return@Thread
                 stage = 5L
                 update(t, practice?.let { "Ready — say ${it.prompt}" } ?: drill?.instruction ?: if (wakeTest) "Ready — say ${WakeConfig.PHRASE} and a command" else "Ready — speak now")
@@ -1355,11 +1359,13 @@ open class MainActivity : Activity() {
                             if (amplitude >= 32760) clipped++
                         }
                     }
+                    signal.observe(pcm)
                     val firstSample = captured
                     captured += pcm.size
                     highestPeak = maxOf(highestPeak, frameLevel)
                     if (frameLevel >= 0.012f) nonQuiet++
                     if (captured % 16000L == 0L) {
+                        FridayTrace.event(this, source, TraceEvent.SIGNAL, *signal.values())
                         FridayTrace.event(this, source, TraceEvent.AUDIO_SUMMARY, captured, nonQuiet, (highestPeak * 1000).toLong(), reads.partialReads, reads.emptyReads)
                         FridayTrace.event(this, source, TraceEvent.ASR_SUMMARY, *engine.traceValues())
                         (keyword as? StreamingKeyword)?.let { FridayTrace.event(this, source, TraceEvent.KWS_SUMMARY, *it.traceValues()) }
@@ -1460,6 +1466,7 @@ open class MainActivity : Activity() {
                     catch (_: LinkageError) { gate.fail(t, StopReason.ENGINE_FAILURE) }
                     try { microphoneLease?.close() } catch (_: Exception) { }
                     val endpointToCleanup = if (endpointNs == 0L) 0L else (SystemClock.elapsedRealtimeNanos() - endpointNs) / 1_000_000
+                    FridayTrace.event(this, source, TraceEvent.SIGNAL, *signal.values())
                     FridayTrace.event(this, source, TraceEvent.FINISH, (if (outcome.startsWith("Timed out") || outcome == "Wake phrase not detected") StopReason.TIMEOUT else gate.snapshot().reason).ordinal.toLong(), captured, initMs, decodeNs / 1_000_000, pss)
                     val metrics = "Outcome: " + outcome +
                         "\nEndpoint to worker cleanup ms: " + endpointToCleanup + "\nModel init ms: " + initMs +

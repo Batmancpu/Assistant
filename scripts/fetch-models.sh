@@ -11,10 +11,10 @@ fetch() {
   mv "$dest.tmp" "$dest"
 }
 fetch https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-2.0.3.aar app/libs/sherpa-onnx-2.0.3.aar 4c766e2e74c9d33d595338c21fe3b305c73ba45d47e96a235675c33142a2ec50
-[[ "$MODEL_PACK" == Friday-ASR-* ]] || exit 0
+[[ "$MODEL_PACK" == Friday-ASR-* || "$BOOTSTRAP_MODELS" == 1 ]] || exit 0
 mkdir -p build/model-payload
-base=https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-20M-2023-02-17/resolve/d42f2d9f7ca24806fb667456a18a9f1b60f70d16
-fetch "$base/encoder-epoch-99-avg-1.int8.onnx" build/model-payload/encoder.onnx 3810755ce7c3ab26b42a8bcf39d191308fa27fb0f53358823ba46141d03b7eb3
-fetch "$base/decoder-epoch-99-avg-1.int8.onnx" build/model-payload/decoder.onnx 21e2a2acd961b3ac72f55be2f10f1a285e1b0b0ba010d7c0b6eab141411b163c
-fetch "$base/joiner-epoch-99-avg-1.int8.onnx" build/model-payload/joiner.onnx e085d73b593cf9b0707f370dbd656d58327d3fe36d80d849202ef81df02cb01e
+base=https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-2023-06-26/resolve/672fbf1b30579d6585301139bb363f42a0ad4a24
+fetch "$base/encoder-epoch-99-avg-1-chunk-16-left-128.int8.onnx" build/model-payload/encoder.onnx 563fde436d16cf7607cf408cd6b30909819d03162652ef389c2450ced3f45ac1
+fetch "$base/decoder-epoch-99-avg-1-chunk-16-left-128.onnx" build/model-payload/decoder.onnx 7bf787f90b194b307e5a4ad6a34fadb4e748304c35f78a8d66358a05b13ee6ef
+fetch "$base/joiner-epoch-99-avg-1-chunk-16-left-128.int8.onnx" build/model-payload/joiner.onnx d944208d660d67c8d72cd2acaeac971fa5ceb8c80e76c1968148846fedd6e297
 fetch "$base/tokens.txt" build/model-payload/tokens.txt 49e3c2646595fd907228b3c6787069658f67b17377c60aeb8619c4551b2316fb

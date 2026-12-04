@@ -1,11 +1,10 @@
-Friday v0.0.25 — consolidated offline assistant repair, owner-device validation build.
+Friday v0.0.26 — persistent full diagnostics
 
-- Permanently remove Friday's app-level fingerprint/biometric screen and permissions. Preserve Android device lock, encrypted data and physical communication confirmation.
-- Guided welcome, live permission registry, ordered supported assistant settings routes, already-granted access checks and explicit setup completion.
-- Independent ten-utterance live Hey Friday checker and continuous formal voice calibration. Show actual temporary transcription, microphone activity, wake hits/misses and sample counts. Calibration compares against the installed sensitivity; audio and transcripts are not persisted or copied into reports.
-- Repair per-decode keyword results and recording-coordinate pre-roll; shared bounded partial/empty microphone reads and one fresh background recorder recovery on native disconnection.
-- Native assistant gesture routes to the existing foreground voice-command pipeline using a non-exported task. The optional wake worker stops when explicit native activation takes over; enable it again manually if wanted.
-- Shared direct timer and brightness executor, complete stable command validation, fresh one-use authorization and actual result reporting. Background execution remains a limited opt-in trial with full-wake validation while awake and unlocked. Brightness requires manual mode; timer alerts require notifications and exact alarm access. Other commands retain their existing confirmation rules.
-- Both original offline models and all approved assets remain embedded; original package, signer, ARM64, privacy and licensing checks preserved. No new runtime model, dependency or network access.
+Use Friday normally. After a failed wake, command, training or system-assistant invocation, open Friday and tap Copy full diagnostics & logs at the bottom of the main screen or setup. Paste the copied report into your troubleshooting chat.
 
-Update over v0.0.24 in Obtainium. Do not uninstall or clear data. This is an owner-testing release: native recorded-audio regression, physical ColorOS settings routing, recognition accuracy, actual hardware actions, background reliability, latency and battery remain unverified. See About Friday → Device checks.
+- Persistent, bounded local history across launches and app processes, including setup, permission and lifecycle transitions, native assistant activation, model/recorder initialization, audio read counts, microphone activity, ASR/KWS decode counters, endpoint decisions, wake handover, training and restricted action authorization/outcomes.
+- Recent Android historical process exits, including app crash/termination reasons when Android makes them available. No raw system log, trace file or exception message.
+- 64 KiB rotating recent history, asynchronous bounded writes, schema-validated explicit clipboard export. No recording, transcript, contact, notification content, exact command values, identifying data, Internet permission or telemetry. Older events rotate out, abrupt kills may lose queued events.
+- No change to recognition thresholds, command authority, biometric removal, approved artwork, original signer or both bundled offline models.
+
+The previous report establishes capture with no result, not the exact root cause. This is a diagnostic update, not a claim that recognition is fixed. Physical operation remains unverified.

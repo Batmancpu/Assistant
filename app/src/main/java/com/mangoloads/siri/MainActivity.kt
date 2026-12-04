@@ -103,6 +103,7 @@ open class MainActivity : Activity() {
     private val screenOffReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context, intent: Intent) {
             if (intent.action != Intent.ACTION_SCREEN_OFF) return
+            FridayTrace.event(this@MainActivity, TraceSource.APP, TraceEvent.SCREEN_OFF)
             visible = false
             practiceTransfer.pause()
             pendingPermissionAction = 0
@@ -123,6 +124,7 @@ open class MainActivity : Activity() {
     private fun permitted() = permissions.runtime(Manifest.permission.RECORD_AUDIO) == AccessState.GRANTED
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        FridayTrace.event(this, TraceSource.APP, TraceEvent.OPEN)
         if (!setupPrefs.getBoolean("live-training-v1", false)) {
             val edit = setupPrefs.edit().putBoolean("live-training-v1", true)
             if (setupStep >= 4) edit.putInt("step", 4).putBoolean("training-completed", false)
@@ -233,6 +235,7 @@ open class MainActivity : Activity() {
             text = "Stop hands-free wake trial"
             setOnClickListener {
                 if (canUseFriday()) {
+                    FridayTrace.event(this@MainActivity, TraceSource.WAKE, TraceEvent.STOP_REQUEST)
                     HandsFreeTrial.revoke(this@MainActivity)
                     stopService(Intent(this@MainActivity, BackgroundWakeService::class.java))
                     status.text = "Background wake stopped. Manual listening is still available."
@@ -428,12 +431,11 @@ open class MainActivity : Activity() {
             }
         })
         layout.addView(Button(this).apply {
-            text = "Copy privacy-safe diagnostic report"
+            text = "Copy full diagnostics & logs"
             setOnClickListener {
                 if (!canUseFriday()) return@setOnClickListener
                 val s = gate.snapshot()
-                val clip = ClipData.newPlainText(
-                    "Friday diagnostics", "Friday $buildVersion\nModel provisioned: ${vault.installed() != null}\nMicrophone permission: ${permitted()}\n" + "Engine: sherpa-onnx 2.0.3 / Zipformer 20M INT8\n" +
+                val snapshot = "Friday $buildVersion\nModel provisioned: ${vault.installed() != null}\nMicrophone permission: ${permitted()}\n" + "Engine: sherpa-onnx 2.0.3 / Zipformer 20M INT8\n" +
                     "State: ${s.state}; reason: ${s.reason}; generation: ${s.generation}\n" +
                     "Accepted previews: ${s.accepted}; rejected: ${s.rejected}\n" +
                     "Wake model provisioned: ${wakeVault.installed() != null}\nAssistant role held: ${assistantRoleHeld()}\nActive assistant service: ${assistantSelected()}\n" +
@@ -442,12 +444,18 @@ open class MainActivity : Activity() {
                     "Write settings: ${android.provider.Settings.System.canWrite(this@MainActivity)}\nMedia access: ${mediaAccessGranted()}\n" +
                     "Wake threshold: ${WakeCalibrationStore(this@MainActivity).threshold()}\n" +
                     "Friday enabled: ${power.enabled}; setup step: $setupStep\n" +
-                    WakeRuntimeReport(this@MainActivity).readSummary() + "\n" + HandsFreeTrial.summary(this@MainActivity) + "\n" + acousticCalibration.diagnostics() + "\n" + report)
-                clip.description.extras = android.os.PersistableBundle().apply {
-                    putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+                    WakeRuntimeReport(this@MainActivity).readSummary() + "\n" + HandsFreeTrial.summary(this@MainActivity) + "\n" + acousticCalibration.diagnostics() + "\n" + report
+                FridayTrace.export(this@MainActivity) { history ->
+                    runOnUiThread {
+                        if (!canUseFriday() || isDestroyed) return@runOnUiThread
+                        val clip = ClipData.newPlainText("Friday diagnostics", snapshot + "\n\n" + history)
+                        clip.description.extras = android.os.PersistableBundle().apply {
+                            putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+                        }
+                        getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
+                        Toast.makeText(this@MainActivity, "Full privacy-safe diagnostics copied", Toast.LENGTH_SHORT).show()
+                    }
                 }
-                getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
-                Toast.makeText(this@MainActivity, "Privacy-safe diagnostics copied", Toast.LENGTH_SHORT).show()
             }
         })
         layout.addView(Button(this).apply {
@@ -625,7 +633,7 @@ open class MainActivity : Activity() {
         val groups = linkedMapOf<String, MutableList<Button>>(
             "Everyday actions" to mutableListOf(), "Voice & feedback" to mutableListOf(),
             "Permissions & connected controls" to mutableListOf(), "Advanced & diagnostics" to mutableListOf())
-        val diagnosticsButton = existing.filterIsInstance<Button>().firstOrNull { it.text.toString() == "Copy privacy-safe diagnostic report" }
+        val diagnosticsButton = existing.filterIsInstance<Button>().firstOrNull { it.text.toString() == "Copy full diagnostics & logs" }
         existing.filterIsInstance<Button>().filter { it !== button && it !== powerButton && it !== diagnosticsButton }.forEach { item ->
             val label = item.text.toString().lowercase()
             val category = when {
@@ -716,6 +724,7 @@ open class MainActivity : Activity() {
             try {
                 val intent = routes[index]() ?: continue
                 val resolved = trustedSystemIntent(intent) ?: continue
+                FridayTrace.event(this, TraceSource.SETUP, TraceEvent.ROLE_ROUTE, index.toLong())
                 startActivityForResult(resolved, 301)
                 return
             } catch (_: RuntimeException) { /* Try the next public route. */ }
@@ -842,7 +851,10 @@ open class MainActivity : Activity() {
     }
 
     private fun startBackgroundTrial() {
-        if (!canUseFriday() || !power.enabled || importing || workerActive || thermallyLimited) return
+        FridayTrace.event(this, TraceSource.WAKE, TraceEvent.START)
+        if (!canUseFriday() || !power.enabled || importing || workerActive || thermallyLimited) {
+            FridayTrace.event(this, TraceSource.WAKE, TraceEvent.START_BLOCKED, canUseFriday().bit(), power.enabled.bit(), thermallyLimited.bit(), (workerActive || importing).bit(), permitted().bit()); return
+        }
         if (vault.installed() == null || wakeVault.installed() == null) { status.text = "Offline models are not ready"; return }
         val permissions = arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
             .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
@@ -890,6 +902,7 @@ open class MainActivity : Activity() {
         pendingPermissionAction = 0
         pendingPermissionAt = 0L
         missing.forEach { setupPrefs.edit().putBoolean("asked-" + it, true).apply() }
+        FridayTrace.event(this, TraceSource.SETUP, TraceEvent.PERMISSION_REQUEST, code.toLong(), missing.size.toLong())
         try { requestPermissions(missing.toTypedArray(), code) }
         catch (_: RuntimeException) {
             permissionInFlight = false; requestedPermissionCode = null; requestedPermissions = emptySet()
@@ -907,6 +920,7 @@ open class MainActivity : Activity() {
         requestedPermissions = emptySet()
         val granted = expected && grantResults.size == permissions.size &&
             permissions.all { this.permissions.runtime(it) == AccessState.GRANTED }
+        FridayTrace.event(this, TraceSource.SETUP, TraceEvent.PERMISSION_RETURN, requestCode.toLong(), expected.bit(), granted.bit())
         pendingPermissionAction = if (granted) requestCode else 0
         pendingPermissionAt = if (granted) SystemClock.elapsedRealtime() else 0L
         if (!expected) { if (canUseFriday()) renderSetup(); return }
@@ -959,6 +973,7 @@ open class MainActivity : Activity() {
             return
         }
         if (requestCode == 301) {
+            FridayTrace.event(this, TraceSource.SETUP, TraceEvent.ROLE_RETURN, assistantRoleHeld().bit(), assistantSelected().bit())
             roleNotice = when {
                 assistantSelected() -> { nextAssistantRoute = 0; "Friday is your active assistant" }
                 assistantRoleHeld() -> "Assistant role granted, but Friday’s voice service is not active. Try the next settings route."
@@ -1110,6 +1125,7 @@ open class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        FridayTrace.event(this, TraceSource.APP, TraceEvent.DESTROY)
         unregisterReceiver(screenOffReceiver)
         feedback.close()
         power.stopListening(powerListener)
@@ -1119,6 +1135,8 @@ open class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        FridayTrace.event(this, TraceSource.APP, TraceEvent.RESUME)
+        FridayTrace.event(this, TraceSource.SETUP, TraceEvent.SETUP, setupStep.toLong(), assistantSelected().bit(), permitted().bit(), (vault.installed() != null && wakeVault.installed() != null).bit())
         visible = true
         feedback.prepare()
         timers.resume()
@@ -1149,6 +1167,7 @@ open class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        FridayTrace.event(this, TraceSource.APP, TraceEvent.PAUSE)
         practiceTransfer.pause()
         acousticCalibration.cancel()
         feedback.pause()
@@ -1193,7 +1212,11 @@ open class MainActivity : Activity() {
 
     private fun start(wakeTest: Boolean = false, drill: WakeEnrollment? = null, practice: Drill? = null,
         waitForLease: Boolean = false) {
-        if (!canUseFriday() || !power.enabled || thermallyLimited || workerActive || !permitted()) return
+        val source = if (waitForLease) TraceSource.NATIVE else if (wakeTest) TraceSource.WAKE else if (practice != null) TraceSource.TRAINING else TraceSource.MANUAL
+        FridayTrace.event(this, source, TraceEvent.START)
+        if (!canUseFriday() || !power.enabled || thermallyLimited || workerActive || !permitted()) {
+            FridayTrace.event(this, source, TraceEvent.START_BLOCKED, canUseFriday().bit(), power.enabled.bit(), thermallyLimited.bit(), workerActive.bit(), permitted().bit()); return
+        }
         communications.clear()
         hideConfirmation()
         val model = vault.installed() ?: return
@@ -1227,6 +1250,10 @@ open class MainActivity : Activity() {
             var endpointNs = 0L
             var decodeNs = 0L
             var captured = 0L
+            var nonQuiet = 0L
+            var highestPeak = 0f
+            val reads = PcmReadPolicy(pcm.size)
+            var stage = 1L
             var outcome = "Cancelled"
             var preview: RecognitionPreview? = null
             val cpuStart = SystemClock.currentThreadTimeMillis()
@@ -1243,23 +1270,30 @@ open class MainActivity : Activity() {
                     if (microphoneLease != null || !waitForLease || SystemClock.elapsedRealtime() >= leaseDeadline) break
                     Thread.sleep(50)
                 } while (true)
+                FridayTrace.event(this, source, TraceEvent.LEASE, (microphoneLease != null).bit())
                 if (microphoneLease == null) {
                     gate.fail(t, StopReason.MIC_BUSY)
                     outcome = "Previous capture is still releasing — retry"
                     return@Thread
                 }
                 if (callMode(manager)) { gate.suspend(StopReason.MIC_BUSY); outcome = "Microphone busy"; return@Thread }
-                if (!vault.verify(model) || wakeModel != null && !wakeVault.verify(wakeModel)) {
+                stage = 2L
+                val verified = vault.verify(model) && (wakeModel == null || wakeVault.verify(wakeModel))
+                FridayTrace.event(this, source, TraceEvent.MODEL_CHECK, verified.bit())
+                if (!verified) {
                     gate.fail(t, StopReason.ENGINE_FAILURE)
                     outcome = "Model integrity check failed. Reinstall the model packs."
                     return@Thread
                 }
                 if (!gate.current(t) || !power.enabled) return@Thread
+                stage = 3L
                 val init = SystemClock.elapsedRealtime()
                 val engine = StreamingSpeech(model)
                 speech = engine
                 keyword = wakeModel?.let { StreamingKeyword(it, WakeCalibrationStore(this).threshold()) }
                 initMs = SystemClock.elapsedRealtime() - init
+                FridayTrace.event(this, source, TraceEvent.MODEL_INIT, initMs)
+                stage = 4L
                 if (!gate.current(t) || !permitted()) return@Thread
                 val min = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
                 require(min > 0)
@@ -1269,12 +1303,13 @@ open class MainActivity : Activity() {
                 check(rec.state == AudioRecord.STATE_INITIALIZED)
                 val recordingCallback = object : AudioManager.AudioRecordingCallback() {
                     override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>) {
-                        if (gate.current(t) && configs.any { it.isClientSilenced }) gate.suspend(StopReason.MIC_BUSY)
+                        if (gate.current(t) && configs.any { it.isClientSilenced }) { FridayTrace.event(this@MainActivity, source, TraceEvent.MIC_SILENCED); gate.suspend(StopReason.MIC_BUSY) }
                     }
                 }
                 callback = recordingCallback
                 rec.registerAudioRecordingCallback(mainExecutor, recordingCallback)
                 val listener = AudioManager.OnModeChangedListener { mode ->
+                    FridayTrace.event(this, source, TraceEvent.AUDIO_MODE, mode.toLong())
                     if (gate.current(t) && (mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION || mode == AudioManager.MODE_RINGTONE)) gate.suspend(StopReason.MIC_BUSY)
                 }
                 modeListener = listener
@@ -1284,13 +1319,15 @@ open class MainActivity : Activity() {
                 }
                 rec.startRecording()
                 check(rec.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+                FridayTrace.event(this, source, TraceEvent.MIC_READY, maxOf(min, 6400).toLong(), MediaRecorder.AudioSource.VOICE_RECOGNITION.toLong(), (rec.activeRecordingConfiguration?.isClientSilenced == true).bit())
                 if (!gate.capturing(t)) return@Thread
+                stage = 5L
                 update(t, practice?.let { "Ready — say ${it.prompt}" } ?: drill?.instruction ?: if (wakeTest) "Ready — say ${WakeConfig.PHRASE} and a command" else "Ready — speak now")
                 var deadline = SystemClock.elapsedRealtime() + if (wakeTest) 8_000 else 12_000
-                val reads = PcmReadPolicy(pcm.size)
                 while (gate.current(t) && SystemClock.elapsedRealtime() < deadline) {
                     if (!permitted()) { gate.suspend(StopReason.PERMISSION); break }
                     val n = rec.read(pcm, reads.filled, pcm.size - reads.filled, AudioRecord.READ_NON_BLOCKING)
+                    if (n < 0) FridayTrace.event(this, source, TraceEvent.AUDIO_READ_ERROR, n.toLong())
                     when (reads.accept(n)) {
                         PcmReadPolicy.Result.FRAME -> Unit
                         PcmReadPolicy.Result.MORE -> continue
@@ -1312,6 +1349,13 @@ open class MainActivity : Activity() {
                     }
                     val firstSample = captured
                     captured += pcm.size
+                    highestPeak = maxOf(highestPeak, frameLevel)
+                    if (frameLevel >= 0.012f) nonQuiet++
+                    if (captured % 16000L == 0L) {
+                        FridayTrace.event(this, source, TraceEvent.AUDIO_SUMMARY, captured, nonQuiet, (highestPeak * 1000).toLong(), reads.partialReads, reads.emptyReads)
+                        FridayTrace.event(this, source, TraceEvent.ASR_SUMMARY, *engine.traceValues())
+                        (keyword as? StreamingKeyword)?.let { FridayTrace.event(this, source, TraceEvent.KWS_SUMMARY, *it.traceValues()) }
+                    }
                     if (captured % 1600L == 0L) runOnUiThread {
                         if (canUseFriday() && gate.current(t)) cameraActivation.amplitude(frameLevel)
                     }
@@ -1325,6 +1369,7 @@ open class MainActivity : Activity() {
                             pcm.fill(0); samples.fill(0f)
                             continue
                         }
+                        FridayTrace.event(this, source, TraceEvent.WAKE_HIT, (wakeHistory.endSample - wakeHistory.firstSample))
                         val onset = WakeCaptureWindow.retainedStart(wake, wakeHistory)
                             ?: error("Wake handoff fell outside retained audio")
                         val count = wakeHistory.copyFrom(onset, replay)
@@ -1356,6 +1401,7 @@ open class MainActivity : Activity() {
                         endpointer.prepare(if (wakeTest && detected) WakeTail.command(partial) else partial, 100)
                     }
                     val ended = endpointer.mayFinish(nativeEndpoint)
+                    if (captured % 16000L == 0L || ended) FridayTrace.event(this, source, TraceEvent.ENDPOINT, *endpointer.traceValues(nativeEndpoint))
                     decodeNs += SystemClock.elapsedRealtimeNanos() - start
                     pcm.fill(0); samples.fill(0f)
                     if (ended && SystemClock.elapsedRealtime() < deadline && gate.finalizing(t)) {
@@ -1370,20 +1416,24 @@ open class MainActivity : Activity() {
                             val finalText = if (wakeTest && detected) WakeTail.command(finished) else finished
                             val stable = endpointer.stableFinal(finalText, nativeEndpoint)
                             preview = gate.finish(t, finalText, stable)
+                            FridayTrace.event(this, source, TraceEvent.FINAL, finalText.isNotBlank().bit(), (preview?.instruction != null).bit(), (stable != null).bit(), (wakeTest && detected).bit())
                             outcome = if (preview == null) "No supported preview" else "Supported recognition preview"
                         }
                         break
                     }
                 }
                 if (gate.snapshot().state == AudioState.CAPTURING && gate.current(t)) {
+                    FridayTrace.event(this, source, TraceEvent.ENDPOINT, *endpointer.traceValues(engine.endpoint()))
                     gate.cancel(t, StopReason.TIMEOUT)
                     if (drill != null) drillResult = false
                     outcome = if (wakeTest && !detected) "Wake phrase not detected" else "Timed out — no result"
                 }
                 pss = Debug.getPss()
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                FridayTrace.exception(this, source, e, stage)
                 gate.fail(t, StopReason.ENGINE_FAILURE); outcome = "Recognition unavailable"
-            } catch (_: LinkageError) {
+            } catch (e: LinkageError) {
+                FridayTrace.exception(this, source, e, stage)
                 gate.fail(t, StopReason.ENGINE_FAILURE); outcome = "Native engine unavailable"
             } finally {
                 try { mic?.let { rec ->
@@ -1393,12 +1443,16 @@ open class MainActivity : Activity() {
                 } } finally {
                     try { modeListener?.let { manager.removeOnModeChangedListener(it) } } catch (_: Exception) {}
                     pcm.fill(0); samples.fill(0f); replay?.fill(0f); wakeHistory?.clear()
+                    FridayTrace.event(this, source, TraceEvent.AUDIO_SUMMARY, captured, nonQuiet, (highestPeak * 1000).toLong(), reads.partialReads, reads.emptyReads)
+                    (speech as? StreamingSpeech)?.let { FridayTrace.event(this, source, TraceEvent.ASR_SUMMARY, *it.traceValues()) }
+                    (keyword as? StreamingKeyword)?.let { FridayTrace.event(this, source, TraceEvent.KWS_SUMMARY, *it.traceValues()) }
                     try { keyword?.close() } catch (_: Exception) { gate.fail(t, StopReason.ENGINE_FAILURE) }
                     catch (_: LinkageError) { gate.fail(t, StopReason.ENGINE_FAILURE) }
                     try { speech?.close() } catch (_: Exception) { gate.fail(t, StopReason.ENGINE_FAILURE) }
                     catch (_: LinkageError) { gate.fail(t, StopReason.ENGINE_FAILURE) }
                     try { microphoneLease?.close() } catch (_: Exception) { }
                     val endpointToCleanup = if (endpointNs == 0L) 0L else (SystemClock.elapsedRealtimeNanos() - endpointNs) / 1_000_000
+                    FridayTrace.event(this, source, TraceEvent.FINISH, (if (outcome.startsWith("Timed out") || outcome == "Wake phrase not detected") StopReason.TIMEOUT else gate.snapshot().reason).ordinal.toLong(), captured, initMs, decodeNs / 1_000_000, pss)
                     val metrics = "Outcome: " + outcome +
                         "\nEndpoint to worker cleanup ms: " + endpointToCleanup + "\nModel init ms: " + initMs +
                         "\nDecode work ms: " + decodeNs / 1_000_000 +
@@ -1458,6 +1512,7 @@ open class MainActivity : Activity() {
                                         endpointNs > 0L && SystemClock.elapsedRealtimeNanos() - endpointNs in 0L..3_000_000_000L &&
                                         canUseFriday() && power.enabled && permitted() && !thermallyLimited &&
                                         gate.consumeDirect(result)) {
+                                        FridayTrace.event(this@MainActivity, source, TraceEvent.ACTION_AUTH, 1L)
                                         val executed = DirectLocalActions.execute(this@MainActivity, direct)
                                         executed.timerId?.let(timers::selectCreated)
                                         userOutcome = executed.detail

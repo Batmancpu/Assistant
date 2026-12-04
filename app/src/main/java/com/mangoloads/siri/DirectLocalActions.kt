@@ -8,6 +8,7 @@ import android.app.NotificationChannel
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.PowerManager
+import android.media.AudioManager
 import java.util.UUID
 
 /** Shared native executor for the restricted timer/brightness allowlist.
@@ -21,6 +22,8 @@ internal object DirectLocalActions {
             val lock = context.getSystemService(KeyguardManager::class.java)
             if (!FridayPower(context).enabled || lock == null || lock.isKeyguardLocked || lock.isDeviceLocked ||
                 context.getSystemService(PowerManager::class.java)?.isInteractive != true ||
+                (context.getSystemService(PowerManager::class.java)?.currentThermalStatus ?: Int.MAX_VALUE) >= PowerManager.THERMAL_STATUS_SEVERE ||
+                context.getSystemService(AudioManager::class.java)?.mode != AudioManager.MODE_NORMAL ||
                 context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
                 return Result(HandsFreeTrial.Outcome.ACTION_REJECTED)
             if (command.kind == "timer") {

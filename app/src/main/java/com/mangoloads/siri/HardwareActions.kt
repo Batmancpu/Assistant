@@ -80,7 +80,10 @@ internal class HardwareActions(private val activity: Context) {
             return "Android is managing brightness. Turn off adaptive brightness to use this control."
         val current = Settings.System.getInt(resolver, Settings.System.SCREEN_BRIGHTNESS, -1)
         if (current !in 0..255) return "Current brightness unavailable"
-        val percent = ((current * 100 + 127) / 255 + delta).coerceIn(10, 100)
+        val currentPercent = (current * 100 + 127) / 255
+        if ((delta < 0 && currentPercent <= 10) || (delta > 0 && currentPercent >= 100))
+            return "Brightness already at Friday's limit"
+        val percent = (currentPercent + delta).coerceIn(10, 100)
         val target = percent * 255 / 100
         if (target == current) return "Brightness already at Friday's limit"
         return brightness(percent)

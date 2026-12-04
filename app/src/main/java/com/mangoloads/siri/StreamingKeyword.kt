@@ -33,6 +33,7 @@ internal class StreamingKeyword(model: File, threshold: Float = WakeThresholds.B
     private var nonEmptyLabels = 0L
     private var hits = 0L
     fun traceValues() = longArrayOf(decodedSteps, nonEmptyLabels, hits)
+    fun clearTraceCounters() { decodedSteps = 0; nonEmptyLabels = 0; hits = 0 }
 
     override fun accept(samples: FloatArray, firstSample: Long): WakeDetection? {
         check(!closed)

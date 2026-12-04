@@ -26,7 +26,7 @@ import android.widget.*
 import java.io.File
 
 /** Local assistant surface. Setup and permission navigation remain separate from recognition authority. */
-class MainActivity : Activity() {
+open class MainActivity : Activity() {
     private val models by lazy { WakeModelFiles(this) }
     private val vault get() = models.asr
     private val wakeVault get() = models.wake
@@ -1173,7 +1173,26 @@ class MainActivity : Activity() {
         }
     }
     private fun callMode(manager: AudioManager) = manager.mode == AudioManager.MODE_IN_CALL || manager.mode == AudioManager.MODE_IN_COMMUNICATION || manager.mode == AudioManager.MODE_RINGTONE
-    private fun start(wakeTest: Boolean = false, drill: WakeEnrollment? = null, practice: Drill? = null) {
+    /** Only the non-exported system-assistant Activity can request this path.
+     * No caller-supplied command or transcript is accepted. */
+    protected fun activateFromSystemAssistant() {
+        if (!canUseFriday() || !assistantSelected()) return
+        if (!power.enabled) { status.text = "Friday is off. Enable it manually."; return }
+        if (thermallyLimited) { status.text = "Friday paused while the device cools"; return }
+        if (setupStep < 9 || vault.installed() == null || importing || !permitted()) {
+            status.text = "Complete Friday's setup to use the system assistant"
+            renderSetup()
+            return
+        }
+        // Explicit foreground activation takes precedence over optional wake trial.
+        // Do not restart the trial automatically after the command.
+        HandsFreeTrial.revoke(this)
+        stopService(Intent(this, BackgroundWakeService::class.java))
+        start(waitForLease = true)
+    }
+
+    private fun start(wakeTest: Boolean = false, drill: WakeEnrollment? = null, practice: Drill? = null,
+        waitForLease: Boolean = false) {
         if (!canUseFriday() || !power.enabled || thermallyLimited || workerActive || !permitted()) return
         communications.clear()
         hideConfirmation()
@@ -1182,10 +1201,9 @@ class MainActivity : Activity() {
         val manager = getSystemService(AudioManager::class.java) ?: run { status.text = "Audio manager unavailable"; return }
         gate.enable(true)
         val t = gate.activate() ?: return
-        val microphoneLease = try { MicrophoneLease.acquire(this) } catch (_: Exception) { null }
-        if (microphoneLease == null) {
-            gate.cancel(t); status.text = "Previous capture is still releasing"; return
-        }
+        // Acquire on the worker, not the UI thread. Explicit assistant activation
+        // has a short bounded wait for the stopped wake worker to release its lease.
+        var microphoneLease: MicrophoneLease? = null
         token = t; workerActive = true; button.text = "Cancel"; status.text = "Loading model…"
         renderModel()
         showCard(CardPhase.ACTIVATING, "")
@@ -1214,6 +1232,22 @@ class MainActivity : Activity() {
             val cpuStart = SystemClock.currentThreadTimeMillis()
             var pss = 0L
             try {
+                val leaseDeadline = SystemClock.elapsedRealtime() + if (waitForLease) 2000L else 0L
+                do {
+                    if (!gate.current(t) || !power.enabled || !permitted() || callMode(manager)) {
+                        gate.suspend(StopReason.MIC_BUSY)
+                        outcome = "Microphone unavailable"
+                        return@Thread
+                    }
+                    microphoneLease = MicrophoneLease.acquire(this)
+                    if (microphoneLease != null || !waitForLease || SystemClock.elapsedRealtime() >= leaseDeadline) break
+                    Thread.sleep(50)
+                } while (true)
+                if (microphoneLease == null) {
+                    gate.fail(t, StopReason.MIC_BUSY)
+                    outcome = "Previous capture is still releasing — retry"
+                    return@Thread
+                }
                 if (callMode(manager)) { gate.suspend(StopReason.MIC_BUSY); outcome = "Microphone busy"; return@Thread }
                 if (!vault.verify(model) || wakeModel != null && !wakeVault.verify(wakeModel)) {
                     gate.fail(t, StopReason.ENGINE_FAILURE)
@@ -1361,7 +1395,7 @@ class MainActivity : Activity() {
                     catch (_: LinkageError) { gate.fail(t, StopReason.ENGINE_FAILURE) }
                     try { speech?.close() } catch (_: Exception) { gate.fail(t, StopReason.ENGINE_FAILURE) }
                     catch (_: LinkageError) { gate.fail(t, StopReason.ENGINE_FAILURE) }
-                    try { microphoneLease.close() } catch (_: Exception) { }
+                    try { microphoneLease?.close() } catch (_: Exception) { }
                     val endpointToCleanup = if (endpointNs == 0L) 0L else (SystemClock.elapsedRealtimeNanos() - endpointNs) / 1_000_000
                     val metrics = "Outcome: " + outcome +
                         "\nEndpoint to worker cleanup ms: " + endpointToCleanup + "\nModel init ms: " + initMs +

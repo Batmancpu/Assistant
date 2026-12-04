@@ -14,7 +14,7 @@ interface StreamingAsr : AutoCloseable {
     fun endpoint(): Boolean
     fun text(): String
 }
-data class WakeDetection(val retainedSample: Long, val detectedAtNanos: Long)
+data class WakeDetection(val retainedSample: Long, val detectedAtNanos: Long, val phraseStartSample: Long? = null)
 interface KeywordDetector : AutoCloseable {
     fun accept(samples: FloatArray, firstSample: Long): WakeDetection?
     fun reset()

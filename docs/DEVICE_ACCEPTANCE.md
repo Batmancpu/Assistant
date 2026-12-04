@@ -1,15 +1,16 @@
-# Friday device acceptance
+# Friday device acceptance — v0.0.25 repair candidate
 
-Target Oppo Reno 10 5G, ColorOS 15, Android 15, ARM64. CI verifies unit regressions and actual signed download contents. Physical-device measurements remain pending.
+Target Oppo Reno 10 5G, ColorOS 15, Android 15, ARM64. Automated build, unit/logic integration and signed asset checks are not physical device acceptance. Use About Friday → Device checks and Copy privacy-safe diagnostic report.
 
-| Area | Installed behavior and remaining physical checks |
+| Area | Physical acceptance still required |
 |---|---|
-| Clean offline installation | The APK includes the pinned ASR and Hey Friday packs. Install just this APK, enter airplane mode and open Friday. Verify streaming extraction, native silence smoke initialization, interrupted/low-storage recovery, compatible upgrades and preservation of personal data. |
-| Voice sessions | A semantic/stability gate supplements the native acoustic endpoint. Check natural pauses, incomplete and corrected phrases, actual speech-end to dispatch, unknown-command rejection, and Indian English accuracy. Exact Settings and optionally app-owned timers can dispatch from manual capture; background never executes. |
-| Background wake and cutout | Explicit microphone foreground trial starts when visibly requested. Confirm hardware/OS limits, legal background operation, keyguard behavior, reboot OFF persistence, one mic owner, screen-off behavior and continuous wake/command timing. The lens stays below the protected area and the native Android assistant is the global fallback. |
-| Timer and reminder UX | Test stable identity, edits/cancel, reboot, time-zone changes, private display and exact versus inexact delivery under Doze. |
-| Communication and hardware controls | Confirm physical destination tap, optional cancellation-only recognition, actual provider routes, media notification-access behavior, camera conflicts and settings permission denial. |
-| Learning | Verify twenty practice and held-out trials, compare thresholds against real positive/negative speech, reset and app/model update behavior. Portable files carry encrypted aggregate practice only. No claim of pronunciation adaptation. |
-| Performance | Measure p50/p95/p99, accuracy and false activations, wake feedback, total/peak PSS, matched 24h battery, 72h survival and gaming interference. CI supplies none of these physical measurements. |
+| Installation and migration | Update from v0.0.24 without clearing data; cold offline installation with both packs; confirm no app biometric screen, installed model and encrypted data preservation, interruption and storage recovery. |
+| Setup and role | Live grant detection, denied permissions, optional skips, settings return, selected role versus active service, ColorOS public settings fallback. |
+| Live recognition | Ten prompted utterances, one Start, actual text and independent wake hit/miss count; 20 practice + 10 held-out calibration, positive/negative examples, quiet and fast speech. No neural retraining claimed. |
+| Native assistant | System gesture/push-to-talk and repeated invocation, actual foreground command task, cancellation, no new capture when locked or OFF. General Android dictation and verified global camera overlay are not implemented. |
+| Direct controls | While unlocked, test manual/native activation and explicitly enabled wake trial: five-minute timer exactly once, brightness up/down with adaptive brightness off, manual calculation. Check notifications and exact alarm access; validate actual settings readback and timer delivery. Unknown, clipped, negated, partial and duplicate commands must not execute. |
+| Background and contention | No-pause wake-to-command, missed/false wake, temporary empty reads, dead recorder recovery, call and microphone silencing, Bluetooth, brrBoard, camera, screen lock, thermal/memory pressure, OFF persistence and reboot. Wake trial is not a certified always-on assistant. |
+| Communication and learning | Physical destination confirmation, cancel-only voice review, existing encrypted practice/reminders and threshold preservation. |
+| Performance | Measure actual p50/p95/p99, false wakes/hour, command accuracy, total and peak PSS, matched 24h battery, 72h survival, gaming and feedback echo. |
 
-See About Friday → Device checks and Copy diagnostic report. Diagnostics contain no recordings, transcripts, names, contact numbers or message text.
+No physical or native recorded-speech corpus acceptance result is claimed. The automated integration test uses simulated recognition results, production logic and timer ledger, not actual speech decoding or Android hardware action. Do not treat a green workflow as proof of wake accuracy. No private speech/test corpus is stored in the public repository.

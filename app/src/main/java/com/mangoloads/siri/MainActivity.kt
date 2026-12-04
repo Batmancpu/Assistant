@@ -1465,7 +1465,7 @@ open class MainActivity : Activity() {
                                         showCard(if (executed.outcome in setOf(HandsFreeTrial.Outcome.TIMER_STARTED, HandsFreeTrial.Outcome.SETTING_UPDATED))
                                             CardPhase.RESULT else CardPhase.ERROR, executed.detail, dismiss = true)
                                     } else if (practice == null && !wakeTest && instruction is NativeCommand.OpenSettings &&
-                                        result.evidence == RecognitionEvidence.STABLE_ACOUSTIC_FINAL) {
+                                        result?.evidence == RecognitionEvidence.STABLE_ACOUSTIC_FINAL) {
                                         // Manual push-to-talk and exact complete allowlisted settings grammar.
                                         if (canUseFriday() && power.enabled && gate.current(t)) {
                                             val handoff = controls.request(instruction)

@@ -7,7 +7,7 @@ import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 
-private const val MAX_PACK_BYTES = 64L * 1024 * 1024
+private const val MAX_PACK_BYTES = 96L * 1024 * 1024
 private const val MIN_IMPORT_SPACE = 2 * MAX_PACK_BYTES
 
 /** Files are installed as an immutable, versioned set under app-private storage. */

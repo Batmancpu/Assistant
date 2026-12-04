@@ -156,7 +156,9 @@ class BackgroundWakeService : Service() {
         var recorder: AudioRecord? = null
         try {
             if (stop.get() || minimum <= 0) return
-            val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000,
+            // A non-matching synthetic control at a personalized threshold is diagnostic, not a new wake.
+            AcousticControl.check(this, TraceSource.WAKE, null, listOf(detector))
+            val mic = AudioRecord(MediaRecorder.AudioSource.MIC, 16000,
                 AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minimum, 6400))
             recorder = mic
             activeRecorder.set(mic)
@@ -164,7 +166,7 @@ class BackgroundWakeService : Service() {
             mic.registerAudioRecordingCallback(mainExecutor, recordListener)
             mic.startRecording()
             check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING)
-            FridayTrace.event(this, TraceSource.WAKE, TraceEvent.MIC_READY, maxOf(minimum, 6400).toLong(), MediaRecorder.AudioSource.VOICE_RECOGNITION.toLong(), (mic.activeRecordingConfiguration?.isClientSilenced == true).bit())
+            FridayTrace.event(this, TraceSource.WAKE, TraceEvent.MIC_READY, maxOf(minimum, 6400).toLong(), MediaRecorder.AudioSource.MIC.toLong(), (mic.activeRecordingConfiguration?.isClientSilenced == true).bit())
             if (mic.activeRecordingConfiguration?.isClientSilenced == true) { FridayTrace.event(this, TraceSource.WAKE, TraceEvent.MIC_SILENCED); return }
             report.write(WakeTrialState.LISTENING)
             publish("Listening for Hey Friday")
@@ -249,6 +251,7 @@ class BackgroundWakeService : Service() {
         val reads = PcmReadPolicy(pcm.size)
         var nonQuiet = 0L
         var peak = 0f
+        val signal = CaptureSignal()
         try {
             while (!stop.get() && !captureEnding.get()) {
                 if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -272,10 +275,14 @@ class BackgroundWakeService : Service() {
                 if (!stop.get() && !captureEnding.get()) {
                     val frame = Frame(sequence, FloatArray(pcm.size) { pcm[it] / 32768f })
                     sequence += pcm.size
+                    signal.observe(pcm)
                     val level = frame.data.maxOf { abs(it) }
                     peak = maxOf(peak, level)
                     if (level >= 0.012f) nonQuiet++
-                    if (sequence % 960_000L == 0L) FridayTrace.event(this, TraceSource.WAKE, TraceEvent.AUDIO_SUMMARY, sequence, nonQuiet, (peak * 1000).toLong(), reads.partialReads, reads.emptyReads)
+                    if (sequence % 960_000L == 0L) {
+                        FridayTrace.event(this, TraceSource.WAKE, TraceEvent.AUDIO_SUMMARY, sequence, nonQuiet, (peak * 1000).toLong(), reads.partialReads, reads.emptyReads)
+                        FridayTrace.event(this, TraceSource.WAKE, TraceEvent.SIGNAL, *signal.values())
+                    }
                     if (!frames.offer(frame)) {
                         frame.data.fill(0f)
                         discontinuity.set(true)
@@ -289,6 +296,7 @@ class BackgroundWakeService : Service() {
             if (!stop.get() && !captureEnding.get()) end("Audio capture stopped")
         } finally {
             FridayTrace.event(this, TraceSource.WAKE, TraceEvent.AUDIO_SUMMARY, sequence, nonQuiet, (peak * 1000).toLong(), reads.partialReads, reads.emptyReads)
+            FridayTrace.event(this, TraceSource.WAKE, TraceEvent.SIGNAL, *signal.values())
             pcm.fill(0)
         }
     }

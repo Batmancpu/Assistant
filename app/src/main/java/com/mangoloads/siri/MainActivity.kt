@@ -1253,14 +1253,18 @@ class MainActivity : Activity() {
                 if (!gate.capturing(t)) return@Thread
                 update(t, practice?.let { "Ready — say ${it.prompt}" } ?: drill?.instruction ?: if (wakeTest) "Ready — say ${WakeConfig.PHRASE} and a command" else "Ready — speak now")
                 var deadline = SystemClock.elapsedRealtime() + if (wakeTest) 8_000 else 12_000
-                var filled = 0
+                val reads = PcmReadPolicy(pcm.size)
                 while (gate.current(t) && SystemClock.elapsedRealtime() < deadline) {
                     if (!permitted()) { gate.suspend(StopReason.PERMISSION); break }
-                    val n = rec.read(pcm, filled, pcm.size - filled, AudioRecord.READ_NON_BLOCKING)
-                    if (n < 0) error("capture failed")
-                    if (n == 0) { Thread.sleep(8); continue }
-                    filled += n
-                    if (filled != pcm.size) continue
+                    val n = rec.read(pcm, reads.filled, pcm.size - reads.filled, AudioRecord.READ_NON_BLOCKING)
+                    when (reads.accept(n)) {
+                        PcmReadPolicy.Result.FRAME -> Unit
+                        PcmReadPolicy.Result.MORE -> continue
+                        PcmReadPolicy.Result.WAIT -> { Thread.sleep(8); continue }
+                        PcmReadPolicy.Result.DEAD -> { gate.fail(t, StopReason.MIC_BUSY); outcome = "Microphone disconnected — retry"; break }
+                        PcmReadPolicy.Result.STALLED -> { gate.fail(t, StopReason.MIC_BUSY); outcome = "No microphone audio — retry"; break }
+                        PcmReadPolicy.Result.ERROR -> error("capture failed")
+                    }
                     if (!gate.current(t)) break
                     var frameLevel = 0f
                     for (i in pcm.indices) {
@@ -1284,7 +1288,7 @@ class MainActivity : Activity() {
                         val wake = detector.accept(samples, firstSample)
                         if (wake == null) {
                             decodeNs += SystemClock.elapsedRealtimeNanos() - start
-                            pcm.fill(0); samples.fill(0f); filled = 0
+                            pcm.fill(0); samples.fill(0f)
                             continue
                         }
                         val onset = WakeCaptureWindow.retainedStart(wake, wakeHistory)
@@ -1319,7 +1323,7 @@ class MainActivity : Activity() {
                     }
                     val ended = endpointer.mayFinish(nativeEndpoint)
                     decodeNs += SystemClock.elapsedRealtimeNanos() - start
-                    pcm.fill(0); samples.fill(0f); filled = 0
+                    pcm.fill(0); samples.fill(0f)
                     if (ended && SystemClock.elapsedRealtime() < deadline && gate.finalizing(t)) {
                         endpointNs = SystemClock.elapsedRealtimeNanos()
                         update(t, "", CardPhase.PROCESSING)

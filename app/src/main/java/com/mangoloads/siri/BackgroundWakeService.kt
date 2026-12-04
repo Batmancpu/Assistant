@@ -62,7 +62,7 @@ class BackgroundWakeService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        actionSession = intent.getStringExtra("action-session")
+        actionSession = intent?.getStringExtra("action-session")
         if (worker != null) return START_NOT_STICKY
         val notifications = requireNotNull(getSystemService(NotificationManager::class.java))
         notifications.createNotificationChannel(NotificationChannel(CHANNEL, "Friday wake trial", NotificationManager.IMPORTANCE_LOW))

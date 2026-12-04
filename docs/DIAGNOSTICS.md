@@ -18,3 +18,6 @@ Each line starts with elapsed milliseconds since boot (can reset on reboot), sou
 - ROLE_ROUTE: 0 role request, 1 public voice-input settings, 2 default apps settings. Audio source/mode/read errors and process exit reason/status use Android's numeric constants.
 
 This is bounded app diagnostics, not surveillance. Keep hard OFF and existing privacy/command gates intact. Do not add arbitrary logging or remote collection to diagnose a device issue.
+
+## v0.0.27 acoustic diagnostics
+ACOUSTIC_CONTROL tests both installed models on a pinned synthetic phrase without microphone, then resets recognizers. A successful control with failed live recognition points toward live capture, acoustics, or generalization; a failed control points toward runtime/model/configuration. SIGNAL reports aggregate RMS, DC offset, zero/clipping and crossing statistics, never raw samples. All capture paths now use Android MIC (source 1), matching upstream Sherpa examples, instead of VOICE_RECOGNITION (6). Device-specific route improvement remains unverified. Training input is explicitly flushed with trailing silence. STOP_REASON 24 denotes acoustic-control mismatch. Retain all privacy and command gates.

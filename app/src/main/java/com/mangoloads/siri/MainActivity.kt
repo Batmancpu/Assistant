@@ -36,6 +36,10 @@ class MainActivity : Activity() {
     private lateinit var enrollmentButton: Button
     private var enrollment: WakeEnrollment? = null
     private val setupPrefs by lazy { getSharedPreferences("friday-guided-setup", MODE_PRIVATE) }
+    private val permissions by lazy { PermissionRegistry(this) { setupPrefs.getBoolean("asked-" + it, false) } }
+    private lateinit var permissionStatus: TextView
+    private var requestedPermissionCode: Int? = null
+    private var requestedPermissions: Set<String> = emptySet()
     private lateinit var setupPanel: LinearLayout
     private lateinit var homePanel: LinearLayout
     private lateinit var setupTitle: TextView
@@ -103,6 +107,9 @@ class MainActivity : Activity() {
             practiceTransfer.pause()
             pendingPermissionAction = 0
             pendingPermissionAt = 0L
+            requestedPermissionCode = null
+            requestedPermissions = emptySet()
+            permissionInFlight = false
             suspendCapture("Phone locked")
             renderAccess()
         }
@@ -113,7 +120,7 @@ class MainActivity : Activity() {
     private var workerActive = false
     private var token: SessionToken? = null
     private var report = "No benchmark completed"
-    private fun permitted() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    private fun permitted() = permissions.runtime(Manifest.permission.RECORD_AUDIO) == AccessState.GRANTED
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         if (!setupPrefs.getBoolean("live-training-v1", false)) {
@@ -342,16 +349,7 @@ class MainActivity : Activity() {
             text = "Timer and reminder alerts"
             setOnClickListener {
                 if (!canUseFriday()) return@setOnClickListener
-                if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                    requestFor(107, Manifest.permission.POST_NOTIFICATIONS)
-                } else {
-                    try {
-                        startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                            Uri.parse("package:$packageName")))
-                    } catch (_: android.content.ActivityNotFoundException) {
-                        status.text = "Exact timing settings unavailable"
-                    }
-                }
+                showAlertPermissions()
             }
         })
         layout.addView(Button(this).apply {
@@ -369,18 +367,12 @@ class MainActivity : Activity() {
             text = "Connected controls"
             setOnClickListener {
                 if (!canUseFriday()) return@setOnClickListener
-                val descriptions = arrayOf("Media session access", "Modify system settings")
+                val snapshot = permissions.snapshot()
+                val options = listOf(FridayCapability.MEDIA, FridayCapability.WRITE_SETTINGS)
                 val dialog = android.app.AlertDialog.Builder(this@MainActivity)
-                    .setTitle("Optional Android permissions").setItems(descriptions) { _, index ->
-                        if (canUseFriday()) {
-                            try {
-                                val intent = if (index == 0) Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-                                    else Intent(android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName"))
-                                startActivity(intent)
-                            } catch (_: android.content.ActivityNotFoundException) {
-                                status.text = "Permission screen unavailable"
-                            }
-                        }
+                    .setTitle("Optional Android permissions")
+                    .setItems(options.map { "${it.title} · ${snapshot.states[it]?.label}" }.toTypedArray()) { _, index ->
+                        openCapability(options[index])
                     }.setNegativeButton("Cancel", null).create()
                 noticeDialog = dialog
                 dialog.show()
@@ -447,7 +439,7 @@ class MainActivity : Activity() {
                     "Friday diagnostics", "Friday $buildVersion\nModel provisioned: ${vault.installed() != null}\nMicrophone permission: ${permitted()}\n" + "Engine: sherpa-onnx 2.0.3 / Zipformer 20M INT8\n" +
                     "State: ${s.state}; reason: ${s.reason}; generation: ${s.generation}\n" +
                     "Accepted previews: ${s.accepted}; rejected: ${s.rejected}\n" +
-                    "Wake model provisioned: ${wakeVault.installed() != null}\nDefault assistant: ${assistantSelected()}\n" +
+                    "Wake model provisioned: ${wakeVault.installed() != null}\nAssistant role held: ${assistantRoleHeld()}\nActive assistant service: ${assistantSelected()}\n" +
                     "Notifications: ${checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED}\n" +
                     "Exact alarms: ${getSystemService(android.app.AlarmManager::class.java)?.canScheduleExactAlarms() == true}\n" +
                     "Write settings: ${android.provider.Settings.System.canWrite(this@MainActivity)}\nMedia access: ${mediaAccessGranted()}\n" +
@@ -663,7 +655,23 @@ class MainActivity : Activity() {
             }
             styleAction(header)
             homePanel.addView(header)
-            items.forEach { styleAction(it); panel.addView(it) }
+            if (title == "Permissions & connected controls") {
+                permissionStatus = TextView(this).apply {
+                    textSize = 14f
+                    setPadding(dp(12), dp(8), dp(12), dp(12))
+                    setTextColor(0xff415269.toInt())
+                }
+                panel.addView(permissionStatus)
+                FridayCapability.entries.forEach { capability ->
+                    val action = Button(this).apply {
+                        text = capability.title + if (capability.optional) " (optional)" else ""
+                        setOnClickListener { openCapability(capability) }
+                    }
+                    styleAction(action)
+                    panel.addView(action)
+                }
+                // Existing role/alert/connected-control buttons are superseded by the live registry.
+            } else items.forEach { styleAction(it); panel.addView(it) }
             homePanel.addView(panel)
         }
         homePanel.addView(Button(this).apply {
@@ -678,14 +686,9 @@ class MainActivity : Activity() {
 
     private var nextAssistantRoute = 0
 
-    private fun assistantRoleHeld(): Boolean = try {
-        getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_ASSISTANT) == true
-    } catch (_: RuntimeException) { false }
+    private fun assistantRoleHeld() = permissions.assistantRoleHeld()
 
-    private fun assistantSelected(): Boolean = try {
-        android.service.voice.VoiceInteractionService.isActiveService(this,
-            android.content.ComponentName(this, FridayAssistantService::class.java))
-    } catch (_: RuntimeException) { false }
+    private fun assistantSelected() = permissions.assistantActive()
 
     private fun trustedSystemIntent(intent: Intent): Intent? {
         val info = packageManager.resolveActivity(intent,
@@ -736,10 +739,44 @@ class MainActivity : Activity() {
         } catch (_: RuntimeException) { status.text = "This settings screen is unavailable on this device." }
     }
 
-    private fun mediaAccessGranted(): Boolean = try {
-        getSystemService(android.app.NotificationManager::class.java)?.isNotificationListenerAccessGranted(
-            android.content.ComponentName(this, FridayMediaSessionAccess::class.java)) == true
-    } catch (_: RuntimeException) { false }
+    private fun mediaAccessGranted() = permissions.snapshot().granted(FridayCapability.MEDIA)
+
+    private fun showAlertPermissions() {
+        val snapshot = permissions.snapshot()
+        when {
+            !snapshot.granted(FridayCapability.NOTIFICATIONS) -> openCapability(FridayCapability.NOTIFICATIONS)
+            !snapshot.granted(FridayCapability.EXACT_ALARMS) -> openCapability(FridayCapability.EXACT_ALARMS)
+            else -> status.text = "Timer and reminder alert permissions are already allowed"
+        }
+    }
+
+    private fun openCapability(capability: FridayCapability) {
+        if (!canUseFriday()) return
+        val snapshot = permissions.snapshot()
+        if (snapshot.granted(capability)) {
+            status.text = "${capability.title} already allowed"
+            renderSetup()
+            return
+        }
+        when (capability) {
+            FridayCapability.MICROPHONE -> requestFor(109, Manifest.permission.RECORD_AUDIO)
+            FridayCapability.ASSISTANT -> requestAssistantRole()
+            FridayCapability.NOTIFICATIONS -> {
+                if (permissions.runtime(Manifest.permission.POST_NOTIFICATIONS) == AccessState.GRANTED) {
+                    try {
+                        val intent = Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)
+                        startActivity(trustedSystemIntent(intent) ?: throw android.content.ActivityNotFoundException())
+                    } catch (_: RuntimeException) {
+                        openSystemSettings(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true)
+                    }
+                } else requestFor(109, Manifest.permission.POST_NOTIFICATIONS)
+            }
+            FridayCapability.EXACT_ALARMS -> openSystemSettings(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, true)
+            FridayCapability.WRITE_SETTINGS -> openSystemSettings(android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS, true)
+            FridayCapability.MEDIA -> openMediaAccess()
+        }
+    }
 
     private fun openMediaAccess() {
         if (!canUseFriday()) return
@@ -756,15 +793,12 @@ class MainActivity : Activity() {
         if (!::setupPanel.isInitialized || !::setupPrimary.isInitialized || !::homePanel.isInitialized) return
         var step = setupStep
         // Advance granted permissions only from live system state, never from an assumed result.
-        step = SetupFlow.advance(step, setOfNotNull(
+        val snapshot = permissions.snapshot()
+        if (::permissionStatus.isInitialized) permissionStatus.text = snapshot.summary() +
+            "\nPermissions do not guarantee that a command is supported or that the microphone is available."
+        step = SetupFlow.advance(step, snapshot.completedSetupSteps() + setOfNotNull(
             0.takeIf { vault.installed() != null && wakeVault.installed() != null },
-            1.takeIf { permitted() },
-            2.takeIf { assistantSelected() },
-            3.takeIf { checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED },
-            4.takeIf { setupTrainingFinished || setupPrefs.getBoolean("training-completed", false) },
-            5.takeIf { getSystemService(android.app.AlarmManager::class.java)?.canScheduleExactAlarms() == true },
-            6.takeIf { android.provider.Settings.System.canWrite(this) },
-            7.takeIf { mediaAccessGranted() }
+            4.takeIf { setupTrainingFinished || setupPrefs.getBoolean("training-completed", false) }
         ))
         if (step != setupStep) setupPrefs.edit().putInt("step", step).apply()
         setupPanel.visibility = if (step < 9) View.VISIBLE else View.GONE
@@ -781,9 +815,9 @@ class MainActivity : Activity() {
         val run: () -> Unit
         when (step) {
             0 -> { title = "Prepare offline models"; body = "Friday verifies the included speech models. No internet is needed. Existing models are kept."; action = if (importing) "Preparing…" else "Prepare models"; run = { if (bootstrapAvailable) provisionBundledModels() else choosePack(201) } }
-            1 -> { title = "Allow microphone"; body = "Friday needs the microphone to hear your commands and train Hey Friday. Audio stays on this device."; action = "Allow microphone"; run = { requestFor(109, Manifest.permission.RECORD_AUDIO) } }
+            1 -> { title = "Allow microphone"; body = "Friday needs the microphone to hear your commands and train Hey Friday. Audio stays on this device."; action = "Allow microphone"; run = { openCapability(FridayCapability.MICROPHONE) } }
             2 -> { title = "Default assistant"; body = "Choose Friday as your digital assistant. If the Android screen does not offer a choice, return here and try the next supported settings route."; action = "Choose Friday"; run = { requestAssistantRole() } }
-            3 -> { title = "Enable notifications"; body = "Notifications show background wake status and deliver timer and reminder alerts."; action = "Allow notifications"; run = { requestFor(109, Manifest.permission.POST_NOTIFICATIONS) } }
+            3 -> { title = "Enable notifications"; body = "Notifications show background wake status and deliver timer and reminder alerts."; action = "Allow notifications"; run = { openCapability(FridayCapability.NOTIFICATIONS) } }
             4 -> { title = "Teach Hey Friday"; body = "Tap Start once. Say each phrase when Ready appears, with a short pause between phrases. You can see what the speech model heard. 20 practice and 10 validation trials calibrate wake sensitivity; no audio or transcript is saved."; action = "Start voice training"; run = { beginVoiceTraining() } }
             5 -> { title = "Accurate timer alerts"; body = "Allow exact alarms if you want precise timer and reminder alerts. You can skip this."; action = "Open alarm permissions"; run = { openSystemSettings(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, true) } }
             6 -> { title = "Device settings controls"; body = "Optional: allow Friday to change supported settings such as brightness and rotation."; action = "Allow system settings changes"; run = { openSystemSettings(android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS, true) } }
@@ -828,11 +862,11 @@ class MainActivity : Activity() {
 
     private fun requestFor(code: Int, vararg permissions: String) {
         if (!canUseFriday() || permissionInFlight || permissions.isEmpty()) return
-        val missing = permissions.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        val missing = permissions.filter { this.permissions.runtime(it) != AccessState.GRANTED }
         if (missing.isEmpty()) {
             pendingPermissionAction = code; pendingPermissionAt = SystemClock.elapsedRealtime(); resumePermissionAction(); return
         }
-        if (missing.any { setupPrefs.getBoolean("asked-" + it, false) && !shouldShowRequestPermissionRationale(it) }) {
+        if (missing.any { this.permissions.runtime(it) == AccessState.SETTINGS_REQUIRED }) {
             android.app.AlertDialog.Builder(this).setTitle("Permission needed")
                 .setMessage("Android may no longer show the permission prompt. Open Friday’s app permissions to enable the feature, then return to setup.")
                 .setPositiveButton("Open app settings") { _, _ -> openSystemSettings(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true) }
@@ -840,20 +874,31 @@ class MainActivity : Activity() {
             return
         }
         permissionInFlight = true
+        requestedPermissionCode = code
+        requestedPermissions = missing.toSet()
         pendingPermissionAction = 0
         pendingPermissionAt = 0L
         missing.forEach { setupPrefs.edit().putBoolean("asked-" + it, true).apply() }
         try { requestPermissions(missing.toTypedArray(), code) }
-        catch (_: RuntimeException) { permissionInFlight = false; status.text = "Permission request unavailable" }
+        catch (_: RuntimeException) {
+            permissionInFlight = false; requestedPermissionCode = null; requestedPermissions = emptySet()
+            status.text = "Permission request unavailable"
+        }
     }
 
     @Deprecated("Platform Activity callback")
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        val expected = requestedPermissionCode == requestCode && requestedPermissions.isNotEmpty() &&
+            permissions.toSet() == requestedPermissions
         permissionInFlight = false
-        val granted = permissions.isNotEmpty() && permissions.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+        requestedPermissionCode = null
+        requestedPermissions = emptySet()
+        val granted = expected && grantResults.size == permissions.size &&
+            permissions.all { this.permissions.runtime(it) == AccessState.GRANTED }
         pendingPermissionAction = if (granted) requestCode else 0
         pendingPermissionAt = if (granted) SystemClock.elapsedRealtime() else 0L
+        if (!expected) { if (canUseFriday()) renderSetup(); return }
         if (canUseFriday()) {
             status.text = if (granted) "Permission granted" else "Permission not granted. Retry or open Android app permissions."
             renderSetup()

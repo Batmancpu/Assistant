@@ -47,6 +47,7 @@ class MainActivity : Activity() {
     private lateinit var setupSkip: Button
     private lateinit var setupProgress: ProgressBar
     private var pendingPermissionAction = 0
+    private var pendingPermissionAt = 0L
     private var permissionInFlight = false
     private var roleNotice: String? = null
     private var setupTrainingFinished = false
@@ -643,9 +644,8 @@ class MainActivity : Activity() {
             val label = item.text.toString().lowercase()
             val category = when {
                 item === modelButton || label.contains("reinstall") || label.contains("reset") ||
-                    label.contains("stop wake") || label.contains("diagnostic") || item === wakeButton -> "Advanced & diagnostics"
-                item === enrollmentButton || item === practiceButton || label.contains("calibrate") ||
-                    label.contains("sound cues") || label.contains("haptic") ||
+                    label.contains("stop wake") || label.contains("diagnostic") || label.contains("calibrate") || item === wakeButton -> "Advanced & diagnostics"
+                item === enrollmentButton || item === practiceButton || label.contains("sound cues") || label.contains("haptic") ||
                     label.contains("voice cancellation") || label.contains("background wake") -> "Voice & feedback"
                 label.contains("connected controls") || label.contains("default assistant") ||
                     label.contains("alerts") -> "Permissions & connected controls"
@@ -710,16 +710,15 @@ class MainActivity : Activity() {
         if (!::setupPanel.isInitialized || !::setupPrimary.isInitialized || !::homePanel.isInitialized) return
         var step = setupStep
         // Advance granted permissions only from live system state, never from an assumed result.
-        while (when (step) {
-                0 -> vault.installed() != null && wakeVault.installed() != null
-                1 -> permitted()
-                2 -> assistantSelected()
-                3 -> checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-                4 -> setupTrainingFinished || setupPrefs.getBoolean("training-completed", false)
-                5 -> getSystemService(android.app.AlarmManager::class.java)?.canScheduleExactAlarms() == true
-                6 -> android.provider.Settings.System.canWrite(this)
-                else -> false
-            }) step++
+        step = SetupFlow.advance(step, setOfNotNull(
+            0.takeIf { vault.installed() != null && wakeVault.installed() != null },
+            1.takeIf { permitted() },
+            2.takeIf { assistantSelected() },
+            3.takeIf { checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED },
+            4.takeIf { setupTrainingFinished || setupPrefs.getBoolean("training-completed", false) },
+            5.takeIf { getSystemService(android.app.AlarmManager::class.java)?.canScheduleExactAlarms() == true },
+            6.takeIf { android.provider.Settings.System.canWrite(this) }
+        ))
         if (step != setupStep) setupPrefs.edit().putInt("step", step).apply()
         setupPanel.visibility = if (step < 9) View.VISIBLE else View.GONE
         homePanel.visibility = if (step >= 9) View.VISIBLE else View.GONE
@@ -772,9 +771,22 @@ class MainActivity : Activity() {
 
     private fun requestFor(code: Int, vararg permissions: String) {
         if (!canUseFriday() || permissionInFlight || permissions.isEmpty()) return
+        val missing = permissions.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) {
+            pendingPermissionAction = code; pendingPermissionAt = SystemClock.elapsedRealtime(); resumePermissionAction(); return
+        }
+        if (missing.any { setupPrefs.getBoolean("asked-" + it, false) && !shouldShowRequestPermissionRationale(it) }) {
+            android.app.AlertDialog.Builder(this).setTitle("Permission needed")
+                .setMessage("Android may no longer show the permission prompt. Open Friday’s app permissions to enable the feature, then return to setup.")
+                .setPositiveButton("Open app settings") { _, _ -> openSystemSettings(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true) }
+                .setNegativeButton("Not now", null).show()
+            return
+        }
         permissionInFlight = true
         pendingPermissionAction = 0
-        try { requestPermissions(arrayOf(*permissions), code) }
+        pendingPermissionAt = 0L
+        missing.forEach { setupPrefs.edit().putBoolean("asked-" + it, true).apply() }
+        try { requestPermissions(missing.toTypedArray(), code) }
         catch (_: RuntimeException) { permissionInFlight = false; status.text = "Permission request unavailable" }
     }
 
@@ -784,6 +796,7 @@ class MainActivity : Activity() {
         permissionInFlight = false
         val granted = permissions.isNotEmpty() && permissions.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
         pendingPermissionAction = if (granted) requestCode else 0
+        pendingPermissionAt = if (granted) SystemClock.elapsedRealtime() else 0L
         if (canUseFriday()) {
             status.text = if (granted) "Permission granted" else "Permission not granted. Retry or open Android app permissions."
             renderSetup()
@@ -793,8 +806,9 @@ class MainActivity : Activity() {
 
     private fun resumePermissionAction() {
         if (!canUseFriday() || permissionInFlight) return
-        val action = pendingPermissionAction
+        val action = if (SetupFlow.fresh(pendingPermissionAction, pendingPermissionAt, SystemClock.elapsedRealtime())) pendingPermissionAction else 0
         pendingPermissionAction = 0
+        pendingPermissionAt = 0L
         when (action) {
             106 -> startBackgroundTrial()
             108 -> beginVoiceTraining()

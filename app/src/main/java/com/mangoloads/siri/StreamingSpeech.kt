@@ -22,12 +22,24 @@ class StreamingSpeech(model: File) : StreamingAsr {
         recognizer.release(); throw t
     }
     private var closed = false
+    private var decodedSteps = 0L
+    private var nonEmptyResults = 0L
+    private var resultChanges = 0L
+    private var lastObserved = ""
+    fun traceValues() = longArrayOf(decodedSteps, nonEmptyResults, resultChanges)
     override fun accept(samples: FloatArray) {
         check(!closed)
         stream.acceptWaveform(samples, 16000)
-        while (recognizer.isReady(stream)) recognizer.decode(stream)
+        while (recognizer.isReady(stream)) { recognizer.decode(stream); decodedSteps++ }
     }
-    override fun text(): String { check(!closed); return recognizer.getResult(stream).text.trim() }
+    override fun text(): String {
+        check(!closed)
+        val value = recognizer.getResult(stream).text.trim()
+        if (value.isNotEmpty()) nonEmptyResults++
+        if (value != lastObserved) resultChanges++
+        lastObserved = value
+        return value
+    }
     override fun endpoint(): Boolean { check(!closed); return recognizer.isEndpoint(stream) }
     /** Fresh utterance stream, same loaded recognizer; no second model initialization. */
     fun nextUtterance() {
@@ -35,10 +47,12 @@ class StreamingSpeech(model: File) : StreamingAsr {
         val next = recognizer.createStream()
         stream.release()
         stream = next
+        lastObserved = ""
     }
     override fun close() {
         if (closed) return
         closed = true
+        lastObserved = ""
         try { stream.release() } finally { recognizer.release() }
     }
 }

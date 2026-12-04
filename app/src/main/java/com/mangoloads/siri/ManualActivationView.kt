@@ -26,6 +26,7 @@ internal object ActivationGeometry {
 internal class ManualActivationView(context: Context) : FrameLayout(context) {
     private val target = (48 * resources.displayMetrics.density).toInt()
     private val location = IntArray(2)
+    private val lens = CameraLensingView(context)
     private val control = object : Button(context) {
         private val slop = ViewConfiguration.get(context).scaledTouchSlop
         private var startX = 0f
@@ -63,6 +64,19 @@ internal class ManualActivationView(context: Context) : FrameLayout(context) {
         control.text = "●"
         control.contentDescription = "Start Friday listening"
         addView(control, LayoutParams(target, target, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        addView(lens, LayoutParams(target, target, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+    }
+
+    fun present(phase: CardPhase) {
+        control.visibility = INVISIBLE
+        lens.present(phase)
+    }
+
+    fun amplitude(value: Float) { lens.amplitude(value) }
+
+    fun clearEffect() {
+        lens.clear()
+        control.visibility = VISIBLE
     }
 
     fun onActivate(action: () -> Unit) { control.setOnClickListener { action() } }
@@ -78,5 +92,6 @@ internal class ManualActivationView(context: Context) : FrameLayout(context) {
             cutout?.safeInsetLeft ?: 0, cutout?.safeInsetRight ?: 0, topRect?.centerX(), target)
         val start = (center - location[0] - target / 2).coerceIn(0, (width - target).coerceAtLeast(0))
         control.layout(start, 0, start + target, target)
+        lens.layout(start, 0, start + target, target)
     }
 }

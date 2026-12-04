@@ -44,7 +44,13 @@ class MainActivity : Activity() {
     private lateinit var modelButton: Button
     private lateinit var confirmationButton: Button
     private lateinit var interactionCard: FridayCard
-    private val dismissCard = Runnable { interactionCard.clear() }
+    private val feedback by lazy { FridayFeedback(this) }
+    private val clearLens = Runnable { cameraActivation.clearEffect() }
+    private val dismissCard = Runnable {
+        interactionCard.clear()
+        cameraActivation.present(CardPhase.DISMISSING)
+        cameraActivation.postDelayed(clearLens, 320L)
+    }
     private val confirmation = ManualCommandConfirmation()
     private val communications by lazy {
         CommunicationFlow(this, { canUseFriday() && power.enabled && !thermallyLimited }) { status.text = it }
@@ -117,6 +123,7 @@ class MainActivity : Activity() {
             if (!canUseFriday() || !power.enabled || thermallyLimited) return@setOnClickListener
             if (workerActive) {
                 token?.let { gate.cancel(it) }; status.text = "Cancelling"; isEnabled = false
+                showCard(CardPhase.CANCELLED, "", dismiss = true)
             } else if (!permitted()) {
                 requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 100)
             } else start()
@@ -216,6 +223,16 @@ class MainActivity : Activity() {
             }
         }
         layout.addView(powerButton)
+        layout.addView(Button(this).apply {
+            fun render() { text = if (feedback.soundEnabled) "Sound cues on" else "Sound cues off" }
+            render()
+            setOnClickListener { if (canUseFriday()) { feedback.toggleSound(); render() } }
+        })
+        layout.addView(Button(this).apply {
+            fun render() { text = if (feedback.hapticsEnabled) "Haptic cues on" else "Haptic cues off" }
+            render()
+            setOnClickListener { if (canUseFriday()) { feedback.toggleHaptics(); render() } }
+        })
         layout.addView(Button(this).apply {
             text = "Friday timers"
             setOnClickListener { if (canUseFriday()) timers.show() }
@@ -663,6 +680,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        feedback.close()
         power.stopListening(powerListener)
         getSystemService(PowerManager::class.java)?.removeThermalStatusListener(thermalListener)
         super.onDestroy()
@@ -671,6 +689,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         visible = true
+        feedback.prepare()
         timers.resume()
         powerChanged()
     }
@@ -679,17 +698,22 @@ class MainActivity : Activity() {
         if (!canUseFriday()) return
         interactionCard.removeCallbacks(dismissCard)
         interactionCard.render(phase, detail)
+        cameraActivation.removeCallbacks(clearLens)
+        cameraActivation.present(phase)
         if (dismiss) interactionCard.postDelayed(dismissCard, 3500)
     }
 
     private fun hideConfirmation() {
         interactionCard.removeCallbacks(dismissCard)
         interactionCard.clear()
+        cameraActivation.removeCallbacks(clearLens)
+        cameraActivation.clearEffect()
         confirmation.cancel()
         confirmationButton.visibility = View.GONE
     }
 
     override fun onPause() {
+        feedback.pause()
         hardware.clearContext()
         timers.pause()
         reminders.pause()
@@ -731,6 +755,7 @@ class MainActivity : Activity() {
         token = t; workerActive = true; button.text = "Cancel"; status.text = "Loading model…"
         renderModel()
         showCard(CardPhase.ACTIVATING, "")
+        feedback.cue(cameraActivation, FridayCue.MANUAL, allowSound = !wakeTest)
         Thread({
             var mic: AudioRecord? = null
             var speech: StreamingAsr? = null
@@ -815,7 +840,7 @@ class MainActivity : Activity() {
                     val firstSample = captured
                     captured += pcm.size
                     if (captured % 1600L == 0L) runOnUiThread {
-                        if (canUseFriday() && gate.current(t)) interactionCard.listeningLevel(frameLevel)
+                        if (canUseFriday() && gate.current(t)) cameraActivation.amplitude(frameLevel)
                     }
                     val start = SystemClock.elapsedRealtimeNanos()
                     val detector = keyword
@@ -842,6 +867,7 @@ class MainActivity : Activity() {
                         }
                         deadline = SystemClock.elapsedRealtime() + 12_000
                         update(t, "Wake phrase detected — listening")
+                        runOnUiThread { if (canUseFriday() && gate.current(t)) feedback.cue(cameraActivation, FridayCue.WAKE) }
                     } else {
                         engine.accept(samples)
                     }
@@ -899,6 +925,15 @@ class MainActivity : Activity() {
                             button.text = "Start listening"; renderModel()
                             report = metrics
                             val s = gate.snapshot()
+                            if (canUseFriday() && power.enabled) {
+                                val cue = when {
+                                    s.state == AudioState.ERROR || s.state == AudioState.SUSPENDED -> FridayCue.ERROR
+                                    preview?.instruction is NativeCommand.Cancel || outcome == "Cancelled" -> FridayCue.CANCEL
+                                    practice != null && preview?.instruction == practice.command -> FridayCue.SUCCESS
+                                    else -> FridayCue.DISMISS
+                                }
+                                feedback.cue(cameraActivation, cue)
+                            }
                             if (canUseFriday() && !power.enabled) status.text = "Off"
                             else if (canUseFriday() && practice != null && gate.current(t)) {
                                 val match = preview?.instruction == practice.command
@@ -924,7 +959,7 @@ class MainActivity : Activity() {
                                     if (instruction is NativeCommand.Cancel) {
                                         communications.clear()
                                         hideConfirmation()
-                                        showCard(CardPhase.RESULT, "Cancelled", dismiss = true)
+                                        showCard(CardPhase.CANCELLED, "", dismiss = true)
                                     } else if (instruction is NativeCommand.Calculation) {
                                         showCard(CardPhase.RESULT, instruction.label, dismiss = true)
                                     } else if (practice == null && !wakeTest && instruction is NativeCommand.OpenSettings) {

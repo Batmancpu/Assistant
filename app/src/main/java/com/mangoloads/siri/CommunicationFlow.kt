@@ -123,6 +123,9 @@ internal class CommunicationFlow(
             }.create()
         review.setOnCancelListener { confirmation.cancel() }
         show(review)
+        review.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(
+            if ((activity.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                android.content.res.Configuration.UI_MODE_NIGHT_YES) 0xFFFFA99D.toInt() else 0xFF9E2C29.toInt())
         review.window?.apply {
             setGravity(Gravity.TOP or Gravity.CENTER_HORIZONTAL)
             val offset = (16 * activity.resources.displayMetrics.density).toInt()

@@ -49,6 +49,8 @@ jobs:
           if [[ "$MODEL_PACK" == Friday-KWS-* ]]; then bash scripts/prepare-kws-pack.sh; fi
       - name: Prepare pinned offline installation payload
         run: bash scripts/prepare-bootstrap-models.sh
+      - name: Generate original feedback cues
+        run: python3 scripts/prepare-feedback.py
       - name: Test and compile
         run: gradle --no-daemon :app:testDebugUnitTest :app:assembleRelease
       - name: Check package, permissions, components, native libraries and notices

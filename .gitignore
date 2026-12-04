@@ -8,3 +8,4 @@ app/src/main/assets/asr/
 *.keystore
 
 /app/src/main/assets/bootstrap/
+/app/src/main/res/raw/friday_*.wav

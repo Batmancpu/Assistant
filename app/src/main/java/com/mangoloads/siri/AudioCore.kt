@@ -14,7 +14,37 @@ interface StreamingAsr : AutoCloseable {
     fun endpoint(): Boolean
     fun text(): String
 }
-data class WakeDetection(val retainedSample: Long, val detectedAtNanos: Long, val phraseStartSample: Long? = null)
+/** Native timestamps are segment-local, not capture coordinates after automatic silence resets. */
+data class WakeDetection(val retainedSample: Long, val detectedAtNanos: Long,
+    val phraseStartSample: Long? = null, val captureEndSample: Long? = null)
+
+/** Preserve the first positive result; subsequent native decodes can consume/replace it. */
+internal object KeywordDecodeLoop {
+    fun firstHit(ready: () -> Boolean, decode: () -> Unit, label: () -> String, expected: String): Boolean {
+        while (ready()) {
+            decode()
+            if (label() == expected) return true
+        }
+        return false
+    }
+}
+
+/** Bounded recording-coordinate window, NOT a claimed exact wake boundary. */
+internal object WakeCaptureWindow {
+    const val SAMPLES = 48_000
+
+    fun start(end: Long): Long {
+        require(end >= 0)
+        return (end - SAMPLES).coerceAtLeast(0)
+    }
+
+    fun retainedStart(hit: WakeDetection, history: PcmRing): Long? {
+        val end = hit.captureEndSample ?: return null
+        if (end != history.endSample || hit.retainedSample != start(end)) return null
+        // Missing prefix is rejected, not silently replaced by a clipped tail.
+        return hit.retainedSample.takeIf { it >= history.firstSample && it < history.endSample }
+    }
+}
 interface KeywordDetector : AutoCloseable {
     fun accept(samples: FloatArray, firstSample: Long): WakeDetection?
     fun reset()

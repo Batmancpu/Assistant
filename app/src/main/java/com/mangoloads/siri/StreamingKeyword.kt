@@ -37,7 +37,9 @@ internal class StreamingKeyword(model: File, threshold: Float = WakeThresholds.B
         // Token timestamps identify onsets; retain the last token's tail for the foreground trial.
         val onsetSample = (lastToken * 16_000).toLong()
         if (onsetSample >= firstSample + samples.size) return null
-        return WakeDetection(onsetSample, android.os.SystemClock.elapsedRealtimeNanos())
+        val phraseStart = result.timestamps.firstOrNull()?.takeIf { it.isFinite() && it >= 0 && it <= lastToken }
+            ?.let { (it * 16_000).toLong() }
+        return WakeDetection(onsetSample, android.os.SystemClock.elapsedRealtimeNanos(), phraseStart)
     }
 
     override fun reset() = spotter.reset(stream)

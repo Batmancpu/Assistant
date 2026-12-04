@@ -49,6 +49,7 @@ internal class AcousticCalibrationPanel(
     fun diagnostics() = lastDiagnostics
 
     fun begin(liveCheck: Boolean = false) {
+        FridayTrace.event(activity, TraceSource.TRAINING, TraceEvent.TRAIN_START, liveCheck.bit(), (store.threshold() * 100).toLong())
         if (!allowed() || operation != null) return
         if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             report("Microphone permission is required"); return
@@ -127,9 +128,10 @@ internal class AcousticCalibrationPanel(
                     message = if (threshold == null) "Training completed. Existing sensitivity retained." else "Training completed. Wake sensitivity updated."
                     finished = true
                 }
-            } catch (_: Exception) { message = "Training could not finish. Check microphone and retry." }
-            catch (_: LinkageError) { message = "Recognition runtime unavailable" }
+            } catch (e: Exception) { FridayTrace.exception(activity, TraceSource.TRAINING, e, 1L); message = "Training could not finish. Check microphone and retry." }
+            catch (e: LinkageError) { FridayTrace.exception(activity, TraceSource.TRAINING, e, 1L); message = "Recognition runtime unavailable" }
             finally {
+                FridayTrace.event(activity, TraceSource.TRAINING, TraceEvent.TRAIN_FINISH, counts.stats.attempts.toLong(), counts.stats.samples.toLong(), counts.stats.positiveHits.toLong(), counts.stats.positiveMisses.toLong(), counts.frames, counts.silentFrames, (finished || liveCheck && counts.stats.attempts >= 10).bit())
                 val summary = counts.summary()
                 val done = finished
                 val result = message
@@ -166,6 +168,7 @@ internal class AcousticCalibrationPanel(
             Thread.sleep(50)
             lease = MicrophoneLease.acquire(activity)
         }
+        FridayTrace.event(activity, TraceSource.TRAINING, TraceEvent.LEASE, (lease != null).bit())
         if (lease == null) return "Microphone busy. Stop other recording and try again."
         val pcm = ShortArray(320)
         val frame = FloatArray(320)
@@ -175,6 +178,7 @@ internal class AcousticCalibrationPanel(
         try {
             lease.use {
                 if (work.cancelled.get()) return "Training stopped"
+                val init = SystemClock.elapsedRealtime()
                 val recognizer = StreamingSpeech(asr)
                 speech = recognizer
                 val thresholds = if (liveCheck) listOf(WakeThresholds.candidates[run.currentIndex]) else WakeThresholds.candidates
@@ -182,6 +186,7 @@ internal class AcousticCalibrationPanel(
                     if (work.cancelled.get()) return "Training stopped"
                     detectors.add(StreamingKeyword(model, threshold))
                 }
+                FridayTrace.event(activity, TraceSource.TRAINING, TraceEvent.MODEL_INIT, SystemClock.elapsedRealtime() - init)
                 val buffer = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
                 if (buffer <= 0) return "Microphone format unavailable"
                 val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000, AudioFormat.CHANNEL_IN_MONO,
@@ -191,6 +196,7 @@ internal class AcousticCalibrationPanel(
                     if (mic.state != AudioRecord.STATE_INITIALIZED || work.cancelled.get()) return "Microphone not ready"
                     mic.startRecording()
                     if (mic.recordingState != AudioRecord.RECORDSTATE_RECORDING) return "Microphone not recording"
+                    FridayTrace.event(activity, TraceSource.TRAINING, TraceEvent.MIC_READY, maxOf(16_000, buffer).toLong(), MediaRecorder.AudioSource.VOICE_RECOGNITION.toLong(), (mic.activeRecordingConfiguration?.isClientSilenced == true).bit())
                     show("Ready — speak now", "")
                     var noise = 0.003
                     var active = false
@@ -225,6 +231,7 @@ internal class AcousticCalibrationPanel(
                                 audio.mode != AudioManager.MODE_NORMAL || mic.activeRecordingConfiguration?.isClientSilenced == true)
                                 return "Microphone permission or access interrupted"
                             val size = mic.read(pcm, reads.filled, pcm.size - reads.filled, AudioRecord.READ_NON_BLOCKING)
+                            if (size < 0) FridayTrace.event(activity, TraceSource.TRAINING, TraceEvent.AUDIO_READ_ERROR, size.toLong())
                             when (reads.accept(size)) {
                                 PcmReadPolicy.Result.FRAME -> break
                                 PcmReadPolicy.Result.MORE -> Unit
@@ -291,6 +298,9 @@ internal class AcousticCalibrationPanel(
                         val usable = quality && WakePracticeAcceptance.matches(promptedIndex, raw, hits.any { it })
                         val accepted = if (liveCheck) usable else usable && run.record(hits.toList(), true)
                         counts.stats.observe(positive, wakeHit, asrMatched, accepted)
+                        var mask = 0L
+                        hits.forEachIndexed { i, hit -> if (hit) mask = mask or (1L shl i) }
+                        FridayTrace.event(activity, TraceSource.TRAINING, TraceEvent.TRAIN_SAMPLE, counts.stats.attempts.toLong(), positive.bit(), wakeHit.bit(), asrMatched.bit(), quality.bit(), accepted.bit(), mask)
                         val result = when {
                             tooLong -> "Too long — pause between phrases"
                             !quality -> "Audio quality insufficient · wake ${if (wakeHit) "detected" else "not detected"}"
@@ -311,7 +321,8 @@ internal class AcousticCalibrationPanel(
             }
         } finally {
             pcm.fill(0); frame.fill(0f); preRoll.forEach { it.fill(0f) }; preRoll.clear()
-            detectors.forEach { try { it.close() } catch (_: Exception) {} }
+            detectors.forEach { FridayTrace.event(activity, TraceSource.TRAINING, TraceEvent.KWS_SUMMARY, *it.traceValues()); try { it.close() } catch (_: Exception) {} }
+            speech?.let { FridayTrace.event(activity, TraceSource.TRAINING, TraceEvent.ASR_SUMMARY, *it.traceValues()) }
             speech?.close()
         }
         return if (done()) { if (liveCheck) "Live check complete" else "Training completed" } else if (liveCheck) "Live check stopped or timed out" else "Training stopped or timed out"
@@ -329,6 +340,7 @@ internal class AcousticCalibrationPanel(
         transcriptView = null
         dialog?.dismiss(); dialog = null
         operation?.apply {
+            FridayTrace.event(activity, TraceSource.TRAINING, TraceEvent.STOP_REQUEST)
             cancelled.set(true)
             try { recorder.get()?.stop() } catch (_: RuntimeException) {}
         }

@@ -1,10 +1,11 @@
-Friday v0.0.24 — live wake training, permission return fixes and limited hands-free device actions.
+Friday v0.0.25 — consolidated offline assistant repair, owner-device validation build.
 
-- Keep the authenticated Activity unlocked for up to one minute away; phone screen-off/lock, process recreation, or expiration relock it. All foreground capture and pending actions still cancel on pause.
-- Use public Default apps navigation on ColorOS when the assistant role dialog is ineffective. Detect actual assistant and media-session access; open the specific notification-listener permission page when available. OEM deep-link behavior needs device verification.
-- Replace repeated Record presses with one bounded foreground voice-training session. Automatically segment utterances, show sample count, actual ASR text in the private training UI, separate keyword hits from misses, and retain only validated device-local threshold calibration. No audio or transcripts in persistent storage or diagnostics.
-- Offer an explicitly started hands-free trial for timers and brightness only, while the phone is awake and unlocked. Require a KWS detection, retained full wake phrase, stable acoustic-final exact command, continuous audio and a fresh one-use internal request. Other actions retain existing confirmation boundaries. Brightness uses Android's supported manual brightness setting; adaptive brightness is not silently disabled.
-- Add relative brightness phrases and a visible privacy-safe diagnostic copy control throughout setup. Include permission state, recognition/capture counters, trial result codes and timing only. No raw logcat or conversation content.
-- Keep both original embedded models, canonical assets, no INTERNET permission, original signer and automatic offline provisioning. No new model or dependency.
+- Permanently remove Friday's app-level fingerprint/biometric screen and permissions. Preserve Android device lock, encrypted data and physical communication confirmation.
+- Guided welcome, live permission registry, ordered supported assistant settings routes, already-granted access checks and explicit setup completion.
+- Independent ten-utterance live Hey Friday checker and continuous formal voice calibration. Show actual temporary transcription, microphone activity, wake hits/misses and sample counts. Calibration compares against the installed sensitivity; audio and transcripts are not persisted or copied into reports.
+- Repair per-decode keyword results and recording-coordinate pre-roll; shared bounded partial/empty microphone reads and one fresh background recorder recovery on native disconnection.
+- Native assistant gesture routes to the existing foreground voice-command pipeline using a non-exported task. The optional wake worker stops when explicit native activation takes over; enable it again manually if wanted.
+- Shared direct timer and brightness executor, complete stable command validation, fresh one-use authorization and actual result reporting. Background execution remains a limited opt-in trial with full-wake validation while awake and unlocked. Brightness requires manual mode; timer alerts require notifications and exact alarm access. Other commands retain their existing confirmation rules.
+- Both original offline models and all approved assets remain embedded; original package, signer, ARM64, privacy and licensing checks preserved. No new runtime model, dependency or network access.
 
-The restricted wake trial and continuous training are not physically verified on ColorOS; this release is for owner testing. Preserve the previous signed full-installation recovery release.
+Update over v0.0.24 in Obtainium. Do not uninstall or clear data. This is an owner-testing release: native recorded-audio regression, physical ColorOS settings routing, recognition accuracy, actual hardware actions, background reliability, latency and battery remain unverified. See About Friday → Device checks.

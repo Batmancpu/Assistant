@@ -267,12 +267,12 @@ open class MainActivity : Activity() {
         layout.addView(powerButton)
         layout.addView(Button(this).apply {
             val preferences = getSharedPreferences("friday-controls", MODE_PRIVATE)
-            fun render() { text = if (preferences.getBoolean("direct-local-timers", false)) "Direct local timers on" else "Direct local timers off" }
+            fun render() { text = if (preferences.getBoolean("direct-local-timers", true)) "Direct timers and brightness on" else "Direct timers and brightness off" }
             render()
             setOnClickListener {
                 if (canUseFriday()) {
                     preferences.edit().putBoolean("direct-local-timers",
-                        !preferences.getBoolean("direct-local-timers", false)).apply()
+                        !preferences.getBoolean("direct-local-timers", true)).apply()
                     render()
                 }
             }
@@ -1367,7 +1367,9 @@ open class MainActivity : Activity() {
                         rec.release(); mic = null
                         if (gate.current(t)) {
                             val finished = engine.text()
-                            preview = gate.finish(t, if (wakeTest && detected) WakeTail.command(finished) else finished)
+                            val finalText = if (wakeTest && detected) WakeTail.command(finished) else finished
+                            val stable = endpointer.stableFinal(finalText, nativeEndpoint)
+                            preview = gate.finish(t, finalText, stable)
                             outcome = if (preview == null) "No supported preview" else "Supported recognition preview"
                         }
                         break
@@ -1403,7 +1405,7 @@ open class MainActivity : Activity() {
                         "\nCaptured samples: " + captured +
                         "\nWake trial detected: " + detected +
                         "\nWorker CPU ms: " + (SystemClock.currentThreadTimeMillis() - cpuStart) +
-                        "\nSampled process PSS KiB: " + pss + " (not peak/total)\nNo action executed"
+                        "\nSampled process PSS KiB: " + pss + " (not peak/total)\nCapture complete; action outcome separate"
                     runOnUiThread {
                         workerActive = false; token = null
                         if (!isDestroyed) {
@@ -1441,24 +1443,34 @@ open class MainActivity : Activity() {
                                 gate.current(t) -> {
                                     val result = preview
                                     val instruction = result?.instruction
+                                    val direct = instruction?.let { WakeTrialCommand.from(it) }
+                                    var userOutcome = outcome
                                     if (instruction is NativeCommand.Cancel) {
                                         communications.clear()
                                         hideConfirmation()
                                         showCard(CardPhase.CANCELLED, "", dismiss = true)
+                                        userOutcome = "Cancelled"
                                     } else if (instruction is NativeCommand.Calculation) {
                                         showCard(CardPhase.RESULT, instruction.label, dismiss = true)
-                                    } else if (practice == null && !wakeTest && instruction is NativeCommand.Timer &&
-                                        getSharedPreferences("friday-controls", MODE_PRIVATE).getBoolean("direct-local-timers", false)) {
-                                        if (canUseFriday() && power.enabled && gate.current(t)) {
-                                            val outcome = timers.create(instruction.seconds)
-                                            showCard(CardPhase.RESULT, outcome, dismiss = true)
-                                            if (outcome == "Timer started") timers.show()
-                                        }
-                                    } else if (practice == null && !wakeTest && instruction is NativeCommand.OpenSettings) {
+                                        userOutcome = "Calculation complete"
+                                    } else if (practice == null && !wakeTest && result != null && direct != null &&
+                                        getSharedPreferences("friday-controls", MODE_PRIVATE).getBoolean("direct-local-timers", true) &&
+                                        endpointNs > 0L && SystemClock.elapsedRealtimeNanos() - endpointNs in 0L..3_000_000_000L &&
+                                        canUseFriday() && power.enabled && permitted() && !thermallyLimited &&
+                                        gate.consumeDirect(result)) {
+                                        val executed = DirectLocalActions.execute(this@MainActivity, direct)
+                                        executed.timerId?.let(timers::selectCreated)
+                                        userOutcome = executed.detail
+                                        report = metrics + "\nDirect action outcome: " + executed.outcome.name
+                                        showCard(if (executed.outcome in setOf(HandsFreeTrial.Outcome.TIMER_STARTED, HandsFreeTrial.Outcome.SETTING_UPDATED))
+                                            CardPhase.RESULT else CardPhase.ERROR, executed.detail, dismiss = true)
+                                    } else if (practice == null && !wakeTest && instruction is NativeCommand.OpenSettings &&
+                                        result.evidence == RecognitionEvidence.STABLE_ACOUSTIC_FINAL) {
                                         // Manual push-to-talk and exact complete allowlisted settings grammar.
                                         if (canUseFriday() && power.enabled && gate.current(t)) {
                                             val handoff = controls.request(instruction)
                                             showCard(if (handoff == "Handoff requested") CardPhase.REQUESTED else CardPhase.ERROR, handoff, dismiss = true)
+                                            userOutcome = handoff
                                         }
                                     } else if (practice == null && !wakeTest && result != null && instruction != null) {
                                         showCard(CardPhase.CONFIRMATION, "")
@@ -1466,10 +1478,11 @@ open class MainActivity : Activity() {
                                         confirmationButton.text = instruction.label
                                         confirmationButton.visibility = View.VISIBLE
                                         confirmationButton.postDelayed({ if (gate.current(t)) hideConfirmation() }, 20_000)
+                                        userOutcome = "Review the command before continuing"
                                     } else {
                                         showCard(CardPhase.RESULT, instruction?.label ?: outcome, dismiss = true)
                                     }
-                                    (result?.let { "Preview: " + (instruction?.label ?: it.command.name) + "\n" } ?: "") + metrics
+                                    userOutcome
                                 }
                                 s.state == AudioState.ERROR || s.state == AudioState.SUSPENDED -> {
                                     showCard(CardPhase.ERROR, outcome, dismiss = true)

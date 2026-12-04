@@ -16,11 +16,13 @@ internal class AcousticCalibrationPanel(
     private val activity: Activity,
     private val allowed: () -> Boolean,
     private val locateModel: () -> File?,
-    private val report: (String) -> Unit
+    private val report: (String) -> Unit,
+    private val completed: () -> Unit = {}
 ) {
     private var trials: WakeCalibration? = null
     private var dialog: AlertDialog? = null
     private var operation: Operation? = null
+    private var recordingLabel: android.widget.TextView? = null
     private val store = WakeCalibrationStore(activity)
 
     private class Operation {
@@ -29,7 +31,7 @@ internal class AcousticCalibrationPanel(
     }
 
     fun begin() {
-        if (!allowed() || operation != null) return
+        if (!allowed() || operation != null || trials != null) return
         val run = WakeCalibration()
         trials = run
         showStep(run)
@@ -45,8 +47,8 @@ internal class AcousticCalibrationPanel(
     private fun showStep(run: WakeCalibration) {
         if (!allowed() || trials !== run) return
         dialog = AlertDialog.Builder(activity)
-            .setTitle("Wake acoustic trial ${run.index + 1} of 30")
-            .setMessage(run.prompt + ". Speak when the app says Recording. Samples are kept only in memory during this trial.")
+            .setTitle("Teach Hey Friday · ${run.index + 1} / 30")
+            .setMessage(run.prompt + ". Tap Record, wait for Recording, then speak once. The first 20 samples are practice; the last 10 check recognition and false activations. Audio is discarded after each trial.")
             .setNegativeButton("Stop") { _, _ -> cancel() }
             .setPositiveButton("Record") { _, _ -> record(run) }
             .create()
@@ -59,11 +61,28 @@ internal class AcousticCalibrationPanel(
         if (!allowed() || trials !== run || operation != null) return
         val work = Operation()
         operation = work
+        val body = android.widget.LinearLayout(activity).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            val pad = (24 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad, pad, pad)
+            addView(android.widget.ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply { max = 30; progress = run.index })
+            recordingLabel = android.widget.TextView(activity).apply {
+                text = "Preparing microphone…\n\n${run.prompt}"; textSize = 18f
+                accessibilityLiveRegion = android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE
+            }
+            addView(recordingLabel)
+        }
+        dialog = AlertDialog.Builder(activity).setTitle("Sample ${run.index + 1} of 30")
+            .setView(body).setNegativeButton("Stop") { _, _ -> cancel() }.create()
+        dialog?.setOnCancelListener { cancel() }
+        dialog?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        dialog?.show()
         Thread({
             val response = try { recordAndCompare(work) } catch (_: Exception) { null } catch (_: LinkageError) { null }
             activity.runOnUiThread {
                 if (operation === work) operation = null
                 if (!allowed() || trials !== run || work.cancelled.get()) return@runOnUiThread
+                dialog?.dismiss(); dialog = null; recordingLabel = null
                 if (response == null || !run.record(response, true)) {
                     report("Sample unavailable. Stop other capture or retry with clearer audio.")
                     showStep(run)
@@ -72,11 +91,14 @@ internal class AcousticCalibrationPanel(
                 } else {
                     val result = run.eligibleThreshold()
                     trials = null
-                    if (result == null) report("Held-out trials did not justify changing wake calibration")
-                    else try {
+                    if (result == null) {
+                        report("Training finished. Held-out trials did not justify changing sensitivity.")
+                        completed()
+                    } else try {
                         store.save(result)
-                        report("Device-local wake threshold updated. Restart any background trial.")
-                    } catch (_: Exception) { report("Wake calibration could not be saved") }
+                        report("Training finished. Device-local wake sensitivity updated. Restart any background trial.")
+                        completed()
+                    } catch (_: Exception) { report("Wake calibration could not be saved. Try training again.") }
                 }
             }
         }, "friday-calibration").start()
@@ -102,7 +124,10 @@ internal class AcousticCalibrationPanel(
                     if (mic.state != AudioRecord.STATE_INITIALIZED || work.cancelled.get()) return null
                     mic.startRecording()
                     if (mic.recordingState != AudioRecord.RECORDSTATE_RECORDING) return null
-                    activity.runOnUiThread { if (operation === work && allowed()) report("Recording wake trial") }
+                    activity.runOnUiThread { if (operation === work && allowed()) {
+                        recordingLabel?.text = "Recording — speak now\n\n${trials?.prompt.orEmpty()}"
+                        report("Recording wake trial")
+                    } }
                     var cursor = 0
                     while (cursor < sample.size && !work.cancelled.get()) {
                         if (audio.mode != AudioManager.MODE_NORMAL || mic.activeRecordingConfiguration?.isClientSilenced == true) return null
@@ -147,6 +172,7 @@ internal class AcousticCalibrationPanel(
         trials = null
         dialog?.dismiss()
         dialog = null
+        recordingLabel = null
         operation?.apply {
             cancelled.set(true)
             try { recorder.get()?.stop() } catch (_: RuntimeException) { }

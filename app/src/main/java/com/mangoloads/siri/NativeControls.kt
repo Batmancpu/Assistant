@@ -15,7 +15,7 @@ internal class NativeControls(private val activity: Activity) {
     fun request(command: NativeCommand): String {
         val target = when (command) {
             is NativeCommand.Communication, is NativeCommand.Cancel, is NativeCommand.Calculation,
-            is NativeCommand.Timer, is NativeCommand.TimerEdit, is NativeCommand.Device -> null
+            is NativeCommand.Timer, is NativeCommand.TimerEdit, is NativeCommand.Device, is NativeCommand.ReminderDraft -> null
             is NativeCommand.Launch -> resolveLauncher(command.app)
             is NativeCommand.OpenSettings -> systemSettings(when (command.destination) {
                 SettingsPage.MAIN -> Settings.ACTION_SETTINGS

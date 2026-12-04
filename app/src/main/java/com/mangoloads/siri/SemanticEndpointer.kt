@@ -29,10 +29,10 @@ internal class SemanticEndpointer {
         val minimum = when (candidate) {
             is NativeCommand.Cancel -> 180
             is NativeCommand.Timer, is NativeCommand.Alarm, is NativeCommand.Calculation -> 320
-            is NativeCommand.Communication -> 600
+            is NativeCommand.Communication, is NativeCommand.ReminderDraft -> 600
             null -> {
                 if (partial.startsWith("set a timer for") || partial.startsWith("set an alarm for") ||
-                    partial.startsWith("calculate") || partial.endsWith(" actually")) return false
+                    partial.startsWith("remind me") || partial.startsWith("calculate") || partial.endsWith(" actually")) return false
                 600
             }
             else -> 240

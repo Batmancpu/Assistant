@@ -80,7 +80,7 @@ internal class ModelVault(
                 for ((name, expected) in hashes) {
                     val entry = archive.getEntry(name)
                     archive.getInputStream(entry).use { source ->
-                        require(copyBounded(source, File(payload, name), entry.size) == expected) { "Invalid model hash" }
+                        require(copyBounded(source, File(payload, name), entry.size, exact = true) == expected) { "Invalid model hash" }
                     }
                 }
             }
@@ -95,7 +95,7 @@ internal class ModelVault(
         }
     }
 
-    private fun copyBounded(source: InputStream, destination: File, limit: Long): String {
+    private fun copyBounded(source: InputStream, destination: File, limit: Long, exact: Boolean = false): String {
         val digest = MessageDigest.getInstance("SHA-256")
         FileOutputStream(destination).use { output ->
             val buffer = ByteArray(64 * 1024)
@@ -108,6 +108,7 @@ internal class ModelVault(
                 output.write(buffer, 0, read)
                 digest.update(buffer, 0, read)
             }
+            require(!exact || count == limit) { "Unexpected model entry size" }
             output.fd.sync()
         }
         return digest.digest().joinToString("") { "%02x".format(it) }

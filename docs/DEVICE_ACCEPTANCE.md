@@ -1,15 +1,15 @@
 # Friday device acceptance
 
-Target Oppo Reno 10 5G with ColorOS 15 and Android 15. No physical-device evidence was available during the release batches. CI validates Kotlin unit tests, packaging, permissions, signatures, and downloadable assets.
+Target Oppo Reno 10 5G, ColorOS 15, Android 15, ARM64. CI verifies unit regressions and actual signed download contents. Physical-device measurements remain pending.
 
-| Check | Current state |
+| Area | Installed behavior and remaining physical checks |
 |---|---|
-| Foreground ASR, exact command grammar and physical handoffs | Built and CI-validated. Confirm real accuracy, device actions, rejection, latency and competing microphone behavior on Oppo. |
-| Clean install, old-ID transition and upgrade | Stable signer and monotonic package version verified in CI. Confirm Obtainium selection, pack import and compatible encrypted practice retention on Oppo. |
-| KWS and practice | Model provenance, packaging, fixed tokens and aggregate accounting verified. Measure real positive and negative trials, wake feedback, rapid/no-pause command boundaries and speech-end latency. No production wake or model winner. |
-| Role, tile and lifecycle | The selected Android role has a manual surface, and foreground OFF cancels capture. Test role selection, screen lock, permission reversal, reboot and tile recovery. Always-on background listening remains disabled. |
-| Native UX | Cutout-safe in-app target and provisional sphere. Check contrast, dynamic text, gesture coexistence, reduced motion and frame timing. |
-| Resource targets | Measure p50/p95/p99, total and peak PSS, battery against matched baseline, thermal and frame pacing. 24h battery and 72h survival targets are unverified. |
-| Capability gaps | Notification/media controls, reminders and hardware settings changes are unavailable. No background worker, global camera-region hook, acoustic learning, portable practice export, or direct communication dispatch. |
+| Clean offline installation | The APK includes the pinned ASR and Hey Friday packs. Install just this APK, enter airplane mode and open Friday. Verify streaming extraction, native silence smoke initialization, interrupted/low-storage recovery, compatible upgrades and preservation of personal data. |
+| Voice sessions | A semantic/stability gate supplements the native acoustic endpoint. Check natural pauses, incomplete and corrected phrases, actual speech-end to dispatch, unknown-command rejection, and Indian English accuracy. Exact Settings and optionally app-owned timers can dispatch from manual capture; background never executes. |
+| Background wake and cutout | Explicit microphone foreground trial starts when visibly requested. Confirm hardware/OS limits, legal background operation, keyguard behavior, reboot OFF persistence, one mic owner, screen-off behavior and continuous wake/command timing. The lens stays below the protected area and the native Android assistant is the global fallback. |
+| Timer and reminder UX | Test stable identity, edits/cancel, reboot, time-zone changes, private display and exact versus inexact delivery under Doze. |
+| Communication and hardware controls | Confirm physical destination tap, optional cancellation-only recognition, actual provider routes, media notification-access behavior, camera conflicts and settings permission denial. |
+| Learning | Verify twenty practice and held-out trials, compare thresholds against real positive/negative speech, reset and app/model update behavior. Portable files carry encrypted aggregate practice only. No claim of pronunciation adaptation. |
+| Performance | Measure p50/p95/p99, accuracy and false activations, wake feedback, total/peak PSS, matched 24h battery, 72h survival and gaming interference. CI supplies none of these physical measurements. |
 
-Use About Friday → Device checks and Copy diagnostic report after a test. The diagnostic report contains no recordings, transcripts, recipient or message text.
+See About Friday → Device checks and Copy diagnostic report. Diagnostics contain no recordings, transcripts, names, contact numbers or message text.

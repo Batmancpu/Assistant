@@ -21,3 +21,9 @@ References for Android foreground restrictions, supported capture ownership/assi
 - https://developer.android.com/develop/ui/views/layout/display-cutout
 - https://developer.android.com/develop/background-work/services/alarms
 - https://github.com/k2-fsa/sherpa-onnx/blob/v2.0.3/sherpa-onnx/kotlin-api/KeywordSpotter.kt
+
+## Endpointing research
+Joint neural endpointing work describes accuracy/latency tradeoffs and end-of-utterance acoustic signals. Friday keeps its pinned model and combines its native endpoint with candidate stability and command grammar because no comparable local corpus shows a reason to change trained weights. The software gate requires both signals. A simulated gate regression is not a measured performance gain.
+
+- https://research.google/pubs/joint-endpointing-and-decoding-with-end-to-end-models/
+- https://research.google/pubs/unified-end-to-end-speech-recognition-and-endpointing-for-fast-and-efficient-speech-systems/

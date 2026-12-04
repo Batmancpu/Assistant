@@ -30,7 +30,14 @@ internal class ReminderPanel(private val activity: Activity, private val allowed
         }
     }
 
-    private fun edit(item: FridayReminder?) {
+    fun review(spoken: NativeCommand.ReminderDraft) {
+        if (!allowed()) return
+        val date = java.time.LocalDate.now().plusDays(if (spoken.tomorrow) 1 else 0)
+        val draft = FridayReminder(UUID.randomUUID().toString(), date.atTime(spoken.hour, spoken.minute), spoken.text)
+        edit(draft, isNew = true)
+    }
+
+    private fun edit(item: FridayReminder?, isNew: Boolean = item == null) {
         val fields = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         val label = EditText(activity).apply {
             hint = "Reminder"
@@ -45,7 +52,7 @@ internal class ReminderPanel(private val activity: Activity, private val allowed
         }
         fields.addView(label)
         fields.addView(date)
-        val dialog = AlertDialog.Builder(activity).setTitle(if (item == null) "New reminder" else "Edit reminder")
+        val dialog = AlertDialog.Builder(activity).setTitle(if (isNew) "Review new reminder" else "Edit reminder")
             .setView(fields).setNegativeButton("Cancel", null)
             .setPositiveButton("Save") { _, _ ->
                 if (allowed()) {
@@ -56,7 +63,7 @@ internal class ReminderPanel(private val activity: Activity, private val allowed
                     })
                 }
             }
-        if (item != null) dialog.setNeutralButton("Remove") { _, _ ->
+        if (item != null && !isNew) dialog.setNeutralButton("Remove") { _, _ ->
             if (allowed()) report(safely { if (store.remove(item.id) != null) "Reminder removed" else "Reminder unavailable" })
         }
         display(dialog.create())

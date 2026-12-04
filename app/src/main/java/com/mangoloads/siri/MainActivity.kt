@@ -75,6 +75,9 @@ class MainActivity : Activity() {
         if (canUseFriday()) renderModel()
     }
     private val practiceVault by lazy { PracticeVault(this) }
+    private val practiceTransfer by lazy {
+        PracticeTransfer(this, practiceVault, ::canUseFriday) { status.text = it }
+    }
     private lateinit var practiceButton: Button
     private lateinit var status: TextView
     private lateinit var button: Button
@@ -251,6 +254,18 @@ class MainActivity : Activity() {
         }
         layout.addView(powerButton)
         layout.addView(Button(this).apply {
+            val preferences = getSharedPreferences("friday-controls", MODE_PRIVATE)
+            fun render() { text = if (preferences.getBoolean("direct-local-timers", false)) "Direct local timers on" else "Direct local timers off" }
+            render()
+            setOnClickListener {
+                if (canUseFriday()) {
+                    preferences.edit().putBoolean("direct-local-timers",
+                        !preferences.getBoolean("direct-local-timers", false)).apply()
+                    render()
+                }
+            }
+        })
+        layout.addView(Button(this).apply {
             fun render() { text = if (feedback.soundEnabled) "Sound cues on" else "Sound cues off" }
             render()
             setOnClickListener { if (canUseFriday()) { feedback.toggleSound(); render() } }
@@ -382,7 +397,9 @@ class MainActivity : Activity() {
                 val command = confirmation.consume(SystemClock.elapsedRealtime(), canUseFriday() && power.enabled && !thermallyLimited, gate::current)
                 hideConfirmation()
                 if (command != null) {
-                    if (command is NativeCommand.Device) {
+                    if (command is NativeCommand.ReminderDraft) {
+                        reminders.review(command)
+                    } else if (command is NativeCommand.Device) {
                         val outcome = hardware.request(command)
                         status.text = outcome
                         showCard(CardPhase.RESULT, outcome, dismiss = true)
@@ -474,6 +491,14 @@ class MainActivity : Activity() {
             }
         })
         about.addView(Button(this).apply {
+            text = "Export encrypted practice"
+            setOnClickListener { if (canUseFriday() && !workerActive) practiceTransfer.choose(export = true) }
+        })
+        about.addView(Button(this).apply {
+            text = "Import encrypted practice"
+            setOnClickListener { if (canUseFriday() && !workerActive) practiceTransfer.choose(export = false) }
+        })
+        about.addView(Button(this).apply {
             text = "Device checks"
             setOnClickListener {
                 if (canUseFriday()) {
@@ -530,6 +555,10 @@ class MainActivity : Activity() {
     @Deprecated("Platform Activity callback")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == PracticeTransfer.EXPORT || requestCode == PracticeTransfer.IMPORT) {
+            practiceTransfer.selected(requestCode, resultCode, data?.data)
+            return
+        }
         if (requestCode == CommunicationFlow.REQUEST_CONTACT) {
             communications.receive(resultCode, data)
             return
@@ -686,6 +715,7 @@ class MainActivity : Activity() {
                     promptCancellation = null
                     renderAccess()
                     communications.onUnlocked()
+                    practiceTransfer.unlocked()
                 }
             }
 
@@ -752,6 +782,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        practiceTransfer.pause()
         acousticCalibration.cancel()
         feedback.pause()
         hardware.clearContext()
@@ -812,6 +843,7 @@ class MainActivity : Activity() {
             var callback: AudioManager.AudioRecordingCallback? = null
             var modeListener: AudioManager.OnModeChangedListener? = null
             var initMs = 0L
+            var endpointNs = 0L
             var decodeNs = 0L
             var captured = 0L
             var outcome = "Cancelled"
@@ -918,6 +950,7 @@ class MainActivity : Activity() {
                     decodeNs += SystemClock.elapsedRealtimeNanos() - start
                     pcm.fill(0); samples.fill(0f); filled = 0
                     if (ended && SystemClock.elapsedRealtime() < deadline && gate.finalizing(t)) {
+                        endpointNs = SystemClock.elapsedRealtimeNanos()
                         update(t, "", CardPhase.PROCESSING)
                         // Release the microphone before final text extraction and native teardown.
                         rec.stop()
@@ -953,7 +986,9 @@ class MainActivity : Activity() {
                     try { speech?.close() } catch (_: Exception) { gate.fail(t, StopReason.ENGINE_FAILURE) }
                     catch (_: LinkageError) { gate.fail(t, StopReason.ENGINE_FAILURE) }
                     try { microphoneLease.close() } catch (_: Exception) { }
-                    val metrics = "Outcome: " + outcome + "\nModel init ms: " + initMs +
+                    val endpointToCleanup = if (endpointNs == 0L) 0L else (SystemClock.elapsedRealtimeNanos() - endpointNs) / 1_000_000
+                    val metrics = "Outcome: " + outcome +
+                        "\nEndpoint to worker cleanup ms: " + endpointToCleanup + "\nModel init ms: " + initMs +
                         "\nDecode work ms: " + decodeNs / 1_000_000 +
                         "\nCaptured samples: " + captured +
                         "\nWake trial detected: " + detected +
@@ -1002,6 +1037,13 @@ class MainActivity : Activity() {
                                         showCard(CardPhase.CANCELLED, "", dismiss = true)
                                     } else if (instruction is NativeCommand.Calculation) {
                                         showCard(CardPhase.RESULT, instruction.label, dismiss = true)
+                                    } else if (practice == null && !wakeTest && instruction is NativeCommand.Timer &&
+                                        getSharedPreferences("friday-controls", MODE_PRIVATE).getBoolean("direct-local-timers", false)) {
+                                        if (canUseFriday() && power.enabled && gate.current(t)) {
+                                            val outcome = timers.create(instruction.seconds)
+                                            showCard(CardPhase.RESULT, outcome, dismiss = true)
+                                            if (outcome == "Timer started") timers.show()
+                                        }
                                     } else if (practice == null && !wakeTest && instruction is NativeCommand.OpenSettings) {
                                         // Manual push-to-talk and exact complete allowlisted settings grammar.
                                         if (canUseFriday() && power.enabled && gate.current(t)) {

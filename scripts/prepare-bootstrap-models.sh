@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 source scripts/release-env.sh
-[[ "$BOOTSTRAP_MODELS" == 1 ]] || exit 0
 target=app/src/main/assets/bootstrap
+if [[ "$BOOTSTRAP_MODELS" == 0 ]]; then
+  rm -f "$target/asr.zip" "$target/kws.zip"
+  exit 0
+fi
+test "$BOOTSTRAP_MODELS" = 1
 mkdir -p "$target"
 fetch_pack() {
   local tag="$1" asset="$2" output="$3" digest="$4"

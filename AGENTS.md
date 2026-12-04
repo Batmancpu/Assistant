@@ -1,7 +1,7 @@
 # Permanent engineering instructions — Friday
 
 ## Mandatory initialization and active plan
-[Phase 2 directive](docs/FRIDAY_PHASE_2.md) is the active owner contract for new work. Its self-contained final APK requirement supersedes the earlier thin-only rule for this assignment.
+[Phase 2 directive](docs/FRIDAY_PHASE_2.md) is the active owner contract for new work. Phase 2 closes with a normal self-contained recovery APK. Only subsequent compatible updates may omit unchanged weights. Read the current verified checkpoint for remaining device validation.
 Read [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) completely, then [FRIDAY_MASTER_IMPLEMENTATION.md](docs/FRIDAY_MASTER_IMPLEMENTATION.md) completely, [engineering contract](docs/ENGINEERING.md), [model provenance](docs/MODELS.md), and relevant latest handover/checkpoint docs. The active Friday master directive supersedes older provisional package/name/wake phrase, batch ordering and obsolete status below historical entries. New explicit owner instructions and verified live source/CI/release/device evidence supersede historical claims. A fresh agent receiving only GO resumes the first eligible unfinished batch, not a new project. B12 signed consolidation delivered. Resume from the current verified checkpoint; physical device evidence and gated capabilities remain pending. Owner authorizes all twelve sequential batches, with testing, repairs and publication without routine approval pauses. Never misrepresent access, physical testing or work after session expiry.
 
 ## Sequential execution and release

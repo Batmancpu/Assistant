@@ -79,8 +79,11 @@ internal class VoiceCancelMonitor(private val activity: Activity, private val mo
                         engine.accept(samples)
                         quiet = if (samples.maxOf { abs(it) } < 0.012f) quiet + 20 else 0
                         if (quiet >= 180 && engine.endpoint()) {
-                            if (VoiceCancellation.matches(engine.text())) onMatch()
-                            break
+                            val words = engine.text()
+                            if (words.isNotBlank()) {
+                                if (VoiceCancellation.matches(words)) onMatch()
+                                break
+                            }
                         }
                     }
                 } finally {

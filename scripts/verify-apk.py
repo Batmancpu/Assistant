@@ -39,7 +39,26 @@ with zipfile.ZipFile(sys.argv[1]) as z:
             assert hashlib.sha256(payload).hexdigest() == digest, kind
             with zipfile.ZipFile(io.BytesIO(payload)) as pack:
                 assert pack.testzip() is None
-                assert pack.read("model.properties") == z.read(f"assets/{descriptor}"), kind
+                metadata_bytes = z.read(f"assets/{descriptor}")
+                assert pack.read("model.properties") == metadata_bytes, kind
+                details = dict(line.split("=", 1) for line in metadata_bytes.decode().splitlines())
+                names = {"encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt"}
+                assert details["sampleRate"] == "16000" and details["featureDimension"] == "80"
+                assert details["runtime"] == "sherpa-onnx-2.0.3" and details["abi"] == "arm64-v8a"
+                assert details["schema"] == "1"
                 if kind == "kws":
+                    names.add("UPSTREAM-README.md")
+                    assert details["phrase"] == "Hey Friday"
                     assert pack.read("keywords.txt") == z.read("assets/kws-keywords.txt")
+                    assert pack.read("LICENSE") == z.read("assets/licenses/sherpa-onnx-LICENSE")
+                    assert set(pack.namelist()) == names | {"model.properties", "keywords.txt", "LICENSE"}
+                else:
+                    assert pack.read("NOTICE.md") == z.read("assets/licenses/NOTICE.md")
+                    assert pack.read("sherpa-onnx-LICENSE") == z.read("assets/licenses/sherpa-onnx-LICENSE")
+                    assert set(pack.namelist()) == names | {"model.properties", "NOTICE.md", "sherpa-onnx-LICENSE"}
+                assert len(pack.namelist()) == len(set(pack.namelist()))
+                assert all(entry.compress_type == zipfile.ZIP_STORED for entry in pack.infolist())
+                for name in sorted(names):
+                    assert hashlib.sha256(pack.read(name)).hexdigest() == details[name], (kind, name)
+                print(f"Verified embedded {kind} model files, manifest and licenses")
     print("Verified ARM64, pinned model declarations, bundled model policy and notices:", len(notices))

@@ -14,6 +14,7 @@ internal class PracticeVault(context: Context) {
     private val file = AtomicFile(File(context.noBackupFilesDir, "practice-profile.bin"))
     private val alias = "friday-practice-profile-v1"
 
+    @Synchronized
     fun read(): PracticeProfile {
         val bytes = try { file.openRead().use { it.readNBytes(257) } }
             catch (_: FileNotFoundException) {
@@ -23,8 +24,21 @@ internal class PracticeVault(context: Context) {
         return ProfileCodec.open(bytes, key(create = false))
     }
 
+    @Synchronized
     fun record(drill: Drill, match: Boolean): PracticeProfile {
         val revised = read().record(drill, match)
+        write(revised)
+        return revised
+    }
+
+    @Synchronized
+    fun mergePortable(profile: PracticeProfile): PracticeProfile {
+        val revised = PortablePractice.merge(read(), profile)
+        write(revised)
+        return revised
+    }
+
+    private fun write(revised: PracticeProfile) {
         val bytes = ProfileCodec.seal(revised, key(create = true))
         val stream = file.startWrite()
         try {
@@ -35,9 +49,9 @@ internal class PracticeVault(context: Context) {
             throw error
         }
         check(read() == revised)
-        return revised
     }
 
+    @Synchronized
     fun reset() {
         file.delete()
         check(!file.baseFile.exists())

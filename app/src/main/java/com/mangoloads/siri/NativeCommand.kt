@@ -4,6 +4,9 @@ import java.util.Locale
 
 sealed interface NativeCommand {
     val label: String
+    data class ReminderDraft(val tomorrow: Boolean, val hour: Int, val minute: Int, val text: String) : NativeCommand {
+        override val label = "Review reminder"
+    }
     data class Device(val control: DeviceControl, val amount: Int = 0) : NativeCommand {
         override val label = if (control == DeviceControl.BRIGHTNESS) "Set brightness to $amount percent" else control.label
     }
@@ -41,6 +44,7 @@ internal object NativeCommandParser {
     private val timer = Regex("set a timer for ([a-z0-9 -]+) (second|minute|hour)s?")
     private val alarm = Regex("set an alarm for ([a-z0-9-]+)(?:[: ]([a-z0-9-]+))? (am|pm)")
     private val launch = Regex("(?:open|launch) ([a-z0-9]+(?: [a-z0-9]+){0,4})")
+    private val reminder = Regex("remind me (today|tomorrow) at ([a-z0-9-]+)(?:[: ]([a-z0-9-]+))? (am|pm) to ([a-z0-9][a-z0-9 .'-]{0,79})")
     private val brightness = Regex("set brightness to ([a-z0-9 -]+) percent")
     private val devices = mapOf(
         "volume up" to DeviceControl.VOLUME_UP, "volume down" to DeviceControl.VOLUME_DOWN,
@@ -57,6 +61,14 @@ internal object NativeCommandParser {
     fun parse(raw: String): NativeCommand? {
         if (raw.length > 120) return null
         val text = raw.lowercase(Locale.ROOT).trim().trimEnd('.', '!', '?').replace(Regex("\\s+"), " ")
+        reminder.matchEntire(text)?.let {
+            val hour = number(it.groupValues[2]) ?: return null
+            val spokenMinute = it.groupValues[3]
+            val minute = if (spokenMinute.isEmpty()) 0 else number(spokenMinute) ?: return null
+            if (hour !in 1..12 || minute !in 0..59) return null
+            val clockHour = hour % 12 + if (it.groupValues[4] == "pm") 12 else 0
+            return NativeCommand.ReminderDraft(it.groupValues[1] == "tomorrow", clockHour, minute, it.groupValues[5])
+        }
         devices[text]?.let { return NativeCommand.Device(it) }
         brightness.matchEntire(text)?.let {
             val amount = number(it.groupValues[1]) ?: return null

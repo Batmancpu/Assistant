@@ -25,6 +25,7 @@ internal object OfflineMath {
         "grams" to Conversion("1", "mass"), "kilograms" to Conversion("1000", "mass"),
         "pounds" to Conversion("453.59237", "mass")
     )
+    private val durationExpression = Regex("(.+) ([a-z]+) (plus|minus) (.+) ([a-z]+)")
     private val conversion = Regex("(.+) ([a-z]+) (?:to|in) ([a-z]+)")
     private val spokenOperator = Regex(" (multiplied by|divided by|percent of|percent off|plus|minus|times) ")
     private val symbolicOperator = Regex("(?<=\\d)\\s*([-+*/])\\s*")
@@ -35,18 +36,34 @@ internal object OfflineMath {
         val text = raw.lowercase(Locale.ROOT).trim().trimEnd('?', '.', '!').replace(Regex("\\s+"), " ")
             .removePrefix("what is ").removePrefix("calculate ").removePrefix("convert ")
         return try {
-            convert(text) ?: arithmetic(text)
+            convert(text) ?: duration(text) ?: arithmetic(text)
         } catch (_: ArithmeticException) { null }
     }
 
     private fun convert(text: String): Answer? {
         val match = conversion.matchEntire(text) ?: return null
         val amount = number(match.groupValues[1]) ?: return null
-        val from = units[match.groupValues[2]] ?: return null
-        val to = units[match.groupValues[3]] ?: return null
+        val from = unit(match.groupValues[2]) ?: return null
+        val to = unit(match.groupValues[3]) ?: return null
         if (from.family != to.family) return null
         val result = checked(amount.multiply(BigDecimal(from.scale), context).divide(BigDecimal(to.scale), context))
         return Answer("${format(amount)} ${match.groupValues[2]} → ${match.groupValues[3]}", "${format(result)} ${match.groupValues[3]}")
+    }
+
+    private fun unit(name: String): Conversion? =
+        units[name] ?: units[if (name == "foot") "feet" else name + if (name.endsWith("ch")) "es" else "s"]
+
+    private fun duration(text: String): Answer? {
+        val match = durationExpression.matchEntire(text) ?: return null
+        val leftUnit = unit(match.groupValues[2])?.takeIf { it.family == "time" } ?: return null
+        val rightUnit = unit(match.groupValues[5])?.takeIf { it.family == "time" } ?: return null
+        val left = number(match.groupValues[1]) ?: return null
+        val right = number(match.groupValues[4]) ?: return null
+        val sign = if (match.groupValues[3] == "plus") 1 else -1
+        val seconds = checked(left.multiply(BigDecimal(leftUnit.scale))
+            .add(right.multiply(BigDecimal(rightUnit.scale)).multiply(BigDecimal(sign))))
+        val minutes = seconds.divide(BigDecimal(60), context)
+        return Answer(text, "${format(minutes)} minutes")
     }
 
     private fun arithmetic(text: String): Answer? {

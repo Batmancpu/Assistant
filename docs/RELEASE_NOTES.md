@@ -1,9 +1,10 @@
-Friday v0.0.23 — guided setup and real wake-training flow.
+Friday v0.0.24 — live wake training, permission return fixes and limited hands-free device actions.
 
-- Replace the benchmark-style button wall with a progressive nine-step setup, a visible progress indicator and grouped everyday, voice, permissions and advanced controls.
-- Check installed offline models and actual Android permissions before advancing. Explain optional assistant, notification, exact alarm, device-setting and media access individually. Preserve setup position across settings navigation and biometric re-entry.
-- Resume the requested operation after permission grant; reject denied, stale and unknown continuations. Offer Android app settings when the permission prompt is no longer available.
-- Start real microphone-backed Hey Friday calibration from the training step. Show each of 20 practice and 10 held-out validation recordings, explicit recording status, retry and stop. Apply sensitivity changes only when existing validation criteria justify them. This is local threshold calibration, not voice-model retraining.
-- Keep background wake as an explicit preview trial; no new overlay, accessibility, network or other permissions. No change to command authority, hard OFF, canonical assets, signer, compatible personal data, ASR/KWS weights or runtime. Full offline bootstrap remains enabled.
+- Keep the authenticated Activity unlocked for up to one minute away; phone screen-off/lock, process recreation, or expiration relock it. All foreground capture and pending actions still cancel on pause.
+- Use public Default apps navigation on ColorOS when the assistant role dialog is ineffective. Detect actual assistant and media-session access; open the specific notification-listener permission page when available. OEM deep-link behavior needs device verification.
+- Replace repeated Record presses with one bounded foreground voice-training session. Automatically segment utterances, show sample count, actual ASR text in the private training UI, separate keyword hits from misses, and retain only validated device-local threshold calibration. No audio or transcripts in persistent storage or diagnostics.
+- Offer an explicitly started hands-free trial for timers and brightness only, while the phone is awake and unlocked. Require a KWS detection, retained full wake phrase, stable acoustic-final exact command, continuous audio and a fresh one-use internal request. Other actions retain existing confirmation boundaries. Brightness uses Android's supported manual brightness setting; adaptive brightness is not silently disabled.
+- Add relative brightness phrases and a visible privacy-safe diagnostic copy control throughout setup. Include permission state, recognition/capture counters, trial result codes and timing only. No raw logcat or conversation content.
+- Keep both original embedded models, canonical assets, no INTERNET permission, original signer and automatic offline provisioning. No new model or dependency.
 
-Install only the signed APK. Existing compatible models are preserved. Automated test/build/release verification does not replace physical ColorOS permission, microphone, calibration or background-wake validation.
+The restricted wake trial and continuous training are not physically verified on ColorOS; this release is for owner testing. Preserve the previous signed full-installation recovery release.

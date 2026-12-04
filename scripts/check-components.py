@@ -7,6 +7,8 @@ manifest = ET.parse(sys.stdin).getroot()
 app = manifest.find("application")
 assert app is not None and app.get(android + "allowBackup") == "false"
 expected = {
+    ("service", "BackgroundWakeService"): ("", ":wake"),
+    ("receiver", "StopWakeReceiver"): ("", ""),
     ("activity", "MainActivity"): ("", ""),
     ("service", "FridayTileService"): ("android.permission.BIND_QUICK_SETTINGS_TILE", ""),
     ("service", "FridayAssistantService"): ("android.permission.BIND_VOICE_INTERACTION", ":assistant"),
@@ -18,6 +20,9 @@ for node in app:
     if node.tag not in {"activity", "activity-alias", "provider", "receiver", "service"}:
         continue
     name = node.attrib[android + "name"].removeprefix(package + ".").removeprefix(".")
-    assert node.attrib[android + "exported"] == "true", name
+    private = name in {"BackgroundWakeService", "StopWakeReceiver"}
+    assert node.attrib[android + "exported"] == ("false" if private else "true"), name
+    if name == "BackgroundWakeService":
+        assert node.attrib[android + "foregroundServiceType"] == "microphone"
     actual[node.tag, name] = (node.get(android + "permission", ""), node.get(android + "process", ""))
 assert actual == expected, actual

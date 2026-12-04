@@ -1,16 +1,20 @@
 package com.mangoloads.siri
 
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 
-internal class FridayPower(context: Context) {
+internal class FridayPower(private val context: Context) {
     private val preferences = context.getSharedPreferences("friday-power", Context.MODE_PRIVATE)
     val enabled: Boolean get() = preferences.getBoolean("manual-enabled", true)
 
-    fun setEnabled(enabled: Boolean): Boolean =
-        preferences.edit().putBoolean("manual-enabled", enabled).commit()
+    fun setEnabled(enabled: Boolean): Boolean {
+        val persisted = preferences.edit().putBoolean("manual-enabled", enabled).commit()
+        if (!enabled) context.stopService(Intent(context, BackgroundWakeService::class.java))
+        return persisted
+    }
 
     fun listen(listener: SharedPreferences.OnSharedPreferenceChangeListener) =
         preferences.registerOnSharedPreferenceChangeListener(listener)

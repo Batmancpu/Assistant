@@ -26,37 +26,13 @@ import android.os.Bundle
 import android.os.Debug
 import android.os.SystemClock
 import android.widget.*
-import java.util.Properties
-import java.security.MessageDigest
 import java.io.File
-import java.util.concurrent.atomic.AtomicBoolean
 
 /** Foreground benchmark only. No transcript persistence, display, or action execution. */
 class MainActivity : Activity() {
-    companion object { private val microphoneOwner = AtomicBoolean(false) }
-    private val vault by lazy {
-        val manifest = assets.open("model.properties").use { it.readBytes() }
-        val descriptor = Properties().apply { manifest.inputStream().use { load(it) } }
-        val files = listOf("encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt")
-        val hashes = files.associateWith { descriptor.getProperty(it) }.toMutableMap()
-        for (name in listOf("NOTICE.md", "sherpa-onnx-LICENSE")) {
-            val bytes = assets.open("licenses/$name").use { it.readBytes() }
-            hashes[name] = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-        }
-        ModelVault(File(noBackupFilesDir, "models"), descriptor.getProperty("revision"), manifest, hashes)
-    }
-    private val wakeVault by lazy {
-        val manifest = assets.open("kws.properties").use { it.readBytes() }
-        val descriptor = Properties().apply { manifest.inputStream().use { load(it) } }
-        val files = listOf("encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt", "UPSTREAM-README.md")
-        val hashes = files.associateWith { descriptor.getProperty(it) }.toMutableMap()
-        val pinnedAssets = mapOf("keywords.txt" to "kws-keywords.txt", "LICENSE" to "licenses/sherpa-onnx-LICENSE")
-        for ((name, source) in pinnedAssets) {
-            val bytes = assets.open(source).use { it.readBytes() }
-            hashes[name] = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-        }
-        ModelVault(File(noBackupFilesDir, "wake-models"), descriptor.getProperty("revision"), manifest, hashes)
-    }
+    private val models by lazy { WakeModelFiles(this) }
+    private val vault get() = models.asr
+    private val wakeVault get() = models.wake
     private var pickedPack: Uri? = null
     private var pickedWakePack: Uri? = null
     private lateinit var wakeButton: Button
@@ -166,8 +142,12 @@ class MainActivity : Activity() {
                     .setPositiveButton("Remove models") { _, _ ->
                         if (canUseFriday() && !workerActive && !importing) {
                             hideConfirmation()
-                            val asrRemoved = vault.reset()
-                            val wakeRemoved = wakeVault.reset()
+                            val lease = try { MicrophoneLease.acquire(this@MainActivity) } catch (_: Exception) { null }
+                            if (lease == null) {
+                                status.text = "Turn Friday off and wait for the microphone to release"
+                                return@setPositiveButton
+                            }
+                            val (asrRemoved, wakeRemoved) = lease.use { vault.reset() to wakeVault.reset() }
                             status.text = if (asrRemoved && wakeRemoved) "Choose the ASR model pack to continue" else "Could not remove all model files"
                             renderModel()
                             if (bootstrapAvailable) provisionBundledModels()
@@ -193,6 +173,29 @@ class MainActivity : Activity() {
             }
         }
         layout.addView(wakeButton)
+        layout.addView(Button(this).apply {
+            text = "Start background wake trial"
+            setOnClickListener {
+                if (!canUseFriday() || !power.enabled || importing || workerActive || thermallyLimited) return@setOnClickListener
+                if (vault.installed() == null || wakeVault.installed() == null) {
+                    status.text = "Offline models are still being prepared"
+                    return@setOnClickListener
+                }
+                val permissions = arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
+                    .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+                if (permissions.isNotEmpty()) {
+                    requestPermissions(permissions.toTypedArray(), 106)
+                    return@setOnClickListener
+                }
+                try {
+                    startForegroundService(Intent(this@MainActivity, BackgroundWakeService::class.java)
+                        .setAction(BackgroundWakeService.START))
+                    status.text = "Wake trial requested. Check its ongoing notification."
+                } catch (_: RuntimeException) {
+                    status.text = "Android could not start background listening"
+                }
+            }
+        })
         enrollmentButton = Button(this).apply {
             setOnClickListener {
                 if (!canUseFriday() || workerActive) return@setOnClickListener
@@ -477,8 +480,8 @@ class MainActivity : Activity() {
         Thread({
             val message = try {
                 // Only validates and copies public model bytes. No microphone, JNI or personal data.
-                if (vault.installed() == null) assets.open("bootstrap/asr.zip").use { vault.install(it) {} }
-                if (wakeVault.installed() == null) assets.open("bootstrap/kws.zip").use { wakeVault.install(it) {} }
+                if (vault.installed() == null) assets.open("bootstrap/asr.zip").use { vault.install(it, ::smokeAsr) }
+                if (wakeVault.installed() == null) assets.open("bootstrap/kws.zip").use { wakeVault.install(it, ::smokeWake) }
                 "Offline models ready"
             } catch (_: Exception) {
                 "Offline setup could not finish. Free storage and retry."
@@ -494,6 +497,22 @@ class MainActivity : Activity() {
         }, "friday-offline-bootstrap").start()
     }
 
+    private fun smokeAsr(model: File) {
+        check(power.enabled)
+        StreamingSpeech(model).use { engine ->
+            val silence = FloatArray(320)
+            repeat(25) { check(power.enabled); engine.accept(silence) }
+        }
+    }
+
+    private fun smokeWake(model: File) {
+        check(power.enabled)
+        StreamingKeyword(model).use { engine ->
+            val silence = FloatArray(320)
+            repeat(25) { check(power.enabled && engine.accept(silence, it * 320L) == null) }
+        }
+    }
+
     private fun importModel(uri: Uri, wake: Boolean = false) {
         if (wake) pickedWakePack = null else pickedPack = null
         importing = true
@@ -503,20 +522,7 @@ class MainActivity : Activity() {
                 val input = contentResolver.openInputStream(uri) ?: error("Model file unavailable")
                 input.use {
                     val destination = if (wake) wakeVault else vault
-                    destination.install(it) { model ->
-                        val silence = FloatArray(320)
-                        if (wake) {
-                            check(power.enabled)
-                            StreamingKeyword(model).use { engine ->
-                                repeat(50) { frame ->
-                                    check(power.enabled && engine.accept(silence, frame.toLong() * silence.size) == null)
-                                }
-                            }
-                        } else {
-                            check(power.enabled)
-                            StreamingSpeech(model).use { engine -> repeat(50) { check(power.enabled); engine.accept(silence) } }
-                        }
-                    }
+                    destination.install(it, if (wake) ::smokeWake else ::smokeAsr)
                 }
                 "Model ready"
             } catch (_: Exception) {
@@ -656,7 +662,8 @@ class MainActivity : Activity() {
         val manager = getSystemService(AudioManager::class.java) ?: run { status.text = "Audio manager unavailable"; return }
         gate.enable(true)
         val t = gate.activate() ?: return
-        if (!microphoneOwner.compareAndSet(false, true)) {
+        val microphoneLease = try { MicrophoneLease.acquire(this) } catch (_: Exception) { null }
+        if (microphoneLease == null) {
             gate.cancel(t); status.text = "Previous capture is still releasing"; return
         }
         token = t; workerActive = true; button.text = "Cancel"; status.text = "Loading model…"
@@ -817,7 +824,7 @@ class MainActivity : Activity() {
                     catch (_: LinkageError) { gate.fail(t, StopReason.ENGINE_FAILURE) }
                     try { speech?.close() } catch (_: Exception) { gate.fail(t, StopReason.ENGINE_FAILURE) }
                     catch (_: LinkageError) { gate.fail(t, StopReason.ENGINE_FAILURE) }
-                    microphoneOwner.set(false)
+                    try { microphoneLease.close() } catch (_: Exception) { }
                     val metrics = "Outcome: " + outcome + "\nModel init ms: " + initMs +
                         "\nDecode work ms: " + decodeNs / 1_000_000 +
                         "\nCaptured samples: " + captured +

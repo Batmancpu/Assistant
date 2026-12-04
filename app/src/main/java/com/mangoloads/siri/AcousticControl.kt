@@ -5,6 +5,11 @@ import android.content.Context
 /** CI-verified synthetic speech, never user audio. Always discard test streams
  * before opening the microphone. This path has no command execution authority. */
 internal object AcousticControl {
+    private var asrPassedInProcess = false
+    fun checkManual(context: Context, source: TraceSource, speech: StreamingSpeech): Boolean {
+        if (asrPassedInProcess) return true
+        return check(context, source, speech, emptyList()).also { asrPassedInProcess = it }
+    }
     private fun samples(context: Context): ShortArray {
         val data = context.assets.open("acoustic-control.pcm").use { input ->
             val bytes = input.readNBytes(160001)
@@ -35,7 +40,7 @@ internal object AcousticControl {
                         hits = hits or (1L shl i)
                 }
             }
-            asrPassed = speech?.text()?.trim()?.equals("hey friday", ignoreCase = true) == true
+            asrPassed = speech?.text()?.replace(Regex("[^A-Za-z ]"), "")?.trim()?.equals("hey friday", ignoreCase = true) == true
             return (speech == null || asrPassed) && (detectors.isEmpty() || hits != 0L)
         } finally {
             pcm?.fill(0)
@@ -44,8 +49,8 @@ internal object AcousticControl {
                 (speech != null).bit(), asrPassed.bit(), detectors.size.toLong(), hits)
             // No test transcript, acoustic state, or simulated keyword can
             // become input to the actual command session.
-            speech?.nextUtterance()
-            detectors.forEach { it.nextUtterance() }
+            speech?.let { it.nextUtterance(); it.clearTraceCounters() }
+            detectors.forEach { it.nextUtterance(); it.clearTraceCounters() }
         }
     }
 }

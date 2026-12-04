@@ -115,7 +115,7 @@ class BackgroundWakeService : Service() {
     private fun listen(wake: File, asr: File) {
         val detector = StreamingKeyword(wake, WakeCalibrationStore(this).threshold())
         val minimum = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        var history = PcmRing(48_000)
+        var history = PcmRing(WakeCaptureWindow.SAMPLES)
         var reader: Thread? = null
         var recorder: AudioRecord? = null
         try {
@@ -138,6 +138,11 @@ class BackgroundWakeService : Service() {
                 val frame = frames.poll(150, TimeUnit.MILLISECONDS) ?: continue
                 try {
                     if (streamOrigin < 0) streamOrigin = frame.firstSample
+                    if (frame.firstSample - streamOrigin != history.endSample) {
+                        discontinuity.set(true)
+                        end("Audio continuity lost", WakeTrialState.LOST)
+                        break
+                    }
                     countFrame(frame)
                     history.append(frame.data)
                     val now = SystemClock.elapsedRealtime()
@@ -173,7 +178,7 @@ class BackgroundWakeService : Service() {
                     } else lastEvent = "Wake heard; phone locked"
                     history.clear()
                     detector.nextUtterance()
-                    history = PcmRing(48_000)
+                    history = PcmRing(WakeCaptureWindow.SAMPLES)
                     streamOrigin = -1L
                     publish("Listening for Hey Friday")
                 } finally {
@@ -236,9 +241,10 @@ class BackgroundWakeService : Service() {
     private data class TrialResult(val direct: WakeTrialCommand?)
 
     private fun commandTrial(asr: File, history: PcmRing, hit: WakeDetection, nextSample: Long): TrialResult? {
-        val fullStart = hit.phraseStartSample?.takeIf { it in history.firstSample..history.endSample }
-        val onset = fullStart?.let { maxOf(history.firstSample, it - 3200L) } ?: hit.retainedSample
-        val retained = FloatArray(48_000)
+        // The result must correspond to the contiguous capture ring, not native
+        // segment-local token timestamps. Keep the strict full-wake ASR gate.
+        val onset = WakeCaptureWindow.retainedStart(hit, history) ?: return null
+        val retained = FloatArray(WakeCaptureWindow.SAMPLES)
         val count = history.copyFrom(onset, retained) ?: return null
         return try {
             StreamingSpeech(asr).use { engine ->
@@ -270,7 +276,7 @@ class BackgroundWakeService : Service() {
                             val full = WakeTrialCommand.fullCommand(raw)
                             val parsed = gate.stableFinal(full ?: WakeTail.command(raw), endpoint)
                                 ?: return null
-                            return TrialResult(if (fullStart != null && full != null) WakeTrialCommand.from(parsed) else null)
+                            return TrialResult(if (full != null) WakeTrialCommand.from(parsed) else null)
                         }
                     } finally {
                         frame.data.fill(0f)

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 import sys, zipfile, hashlib, io, os
 expected_model={
-    "encoder.onnx":"3810755ce7c3ab26b42a8bcf39d191308fa27fb0f53358823ba46141d03b7eb3",
-    "decoder.onnx":"21e2a2acd961b3ac72f55be2f10f1a285e1b0b0ba010d7c0b6eab141411b163c",
-    "joiner.onnx":"e085d73b593cf9b0707f370dbd656d58327d3fe36d80d849202ef81df02cb01e",
+    "encoder.onnx":"563fde436d16cf7607cf408cd6b30909819d03162652ef389c2450ced3f45ac1",
+    "decoder.onnx":"7bf787f90b194b307e5a4ad6a34fadb4e748304c35f78a8d66358a05b13ee6ef",
+    "joiner.onnx":"d944208d660d67c8d72cd2acaeac971fa5ceb8c80e76c1968148846fedd6e297",
     "tokens.txt":"49e3c2646595fd907228b3c6787069658f67b17377c60aeb8619c4551b2316fb",
 }
 notices={"NOTICE.md","sherpa-onnx-LICENSE","onnxruntime-LICENSE","onnxruntime-ThirdPartyNotices.txt",
@@ -20,6 +20,10 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     assert hashlib.sha256(z.read("lib/arm64-v8a/libonnxruntime.so")).hexdigest()=="33847ad43bffe204699fd4a27f7f3603452a8cdaf2f9a44983a0bc31ffcf2da1"
     assert not any(n.startswith("assets/asr/") or n.endswith(".onnx") for n in names), "Unexpected model weights"
     metadata = dict(line.split("=", 1) for line in z.read("assets/model.properties").decode().splitlines())
+    assert metadata["revision"] == "zipformer2-en-672fbf1-v2" and metadata["modelType"] == "zipformer2"
+    control = z.read("assets/acoustic-control.pcm")
+    assert 0 < len(control) <= 160000 and len(control) % 640 == 0
+    print("Embedded acoustic control SHA256", hashlib.sha256(control).hexdigest())
     for name, digest in expected_model.items():
         assert metadata[name] == digest, name
     for name in notices:
@@ -29,14 +33,17 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     bootstrap = os.environ.get("BOOTSTRAP_MODELS", "0")
     assert bootstrap in {"0", "1"}, bootstrap
     expected_packs = {
-        "asr": ("08aee01cb718290dabacab6c3bc9de02c31d6538bc5b7462f870bfd760bc8e00", "model.properties"),
+        "asr": (None, "model.properties") # outer digest pinned after held candidate build,
         "kws": ("e72f544f332cea68961293a2bd161c77098ae51d4a1703c630ab95736b537bf5", "kws.properties"),
     }
     assert packaged == ({f"assets/bootstrap/{kind}.zip" for kind in expected_packs} if bootstrap == "1" else set())
     if bootstrap == "1":
         for kind, (digest, descriptor) in expected_packs.items():
             payload = z.read(f"assets/bootstrap/{kind}.zip")
-            assert hashlib.sha256(payload).hexdigest() == digest, kind
+            if digest is not None: assert hashlib.sha256(payload).hexdigest() == digest, kind
+            else:
+                assert os.environ.get("RELEASE_READY") == "0", "Unpinned model pack cannot publish"
+                print("Held candidate ASR pack SHA256", hashlib.sha256(payload).hexdigest())
             with zipfile.ZipFile(io.BytesIO(payload)) as pack:
                 assert pack.testzip() is None
                 metadata_bytes = z.read(f"assets/{descriptor}")

@@ -23,6 +23,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     assert metadata["revision"] == "zipformer2-en-672fbf1-v2" and metadata["modelType"] == "zipformer2"
     control = z.read("assets/acoustic-control.pcm")
     assert 0 < len(control) <= 160000 and len(control) % 640 == 0
+    assert hashlib.sha256(control).hexdigest() == "7b2a2b915c9ef490820bc7ec9a71da60d1c090fd85657ba674bec068ba28478e", "Acoustic control digest"
     print("Embedded acoustic control SHA256", hashlib.sha256(control).hexdigest())
     for name, digest in expected_model.items():
         assert metadata[name] == digest, name
@@ -33,17 +34,14 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     bootstrap = os.environ.get("BOOTSTRAP_MODELS", "0")
     assert bootstrap in {"0", "1"}, bootstrap
     expected_packs = {
-        "asr": (None, "model.properties") # outer digest pinned after held candidate build,
+        "asr": ("1f00134ef2939108fa2a05b8eb9abe1edf06831dc4d653113b5574e6ec5a7f67", "model.properties"),
         "kws": ("e72f544f332cea68961293a2bd161c77098ae51d4a1703c630ab95736b537bf5", "kws.properties"),
     }
     assert packaged == ({f"assets/bootstrap/{kind}.zip" for kind in expected_packs} if bootstrap == "1" else set())
     if bootstrap == "1":
         for kind, (digest, descriptor) in expected_packs.items():
             payload = z.read(f"assets/bootstrap/{kind}.zip")
-            if digest is not None: assert hashlib.sha256(payload).hexdigest() == digest, kind
-            else:
-                assert os.environ.get("RELEASE_READY") == "0", "Unpinned model pack cannot publish"
-                print("Held candidate ASR pack SHA256", hashlib.sha256(payload).hexdigest())
+            assert hashlib.sha256(payload).hexdigest() == digest, kind
             with zipfile.ZipFile(io.BytesIO(payload)) as pack:
                 assert pack.testzip() is None
                 metadata_bytes = z.read(f"assets/{descriptor}")

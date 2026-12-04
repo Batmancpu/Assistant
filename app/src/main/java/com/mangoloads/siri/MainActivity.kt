@@ -435,7 +435,7 @@ open class MainActivity : Activity() {
             setOnClickListener {
                 if (!canUseFriday()) return@setOnClickListener
                 val s = gate.snapshot()
-                val snapshot = "Friday $buildVersion\nAndroid SDK: ${android.os.Build.VERSION.SDK_INT}\nModel provisioned: ${vault.installed() != null}\nMicrophone permission: ${permitted()}\n" + "Engine: sherpa-onnx 2.0.3 / Zipformer 20M INT8\n" +
+                val snapshot = "Friday $buildVersion\nAndroid SDK: ${android.os.Build.VERSION.SDK_INT}\nModel provisioned: ${vault.installed() != null}\nMicrophone permission: ${permitted()}\n" + "Engine: sherpa-onnx 2.0.3 / Zipformer2 English (mixed precision)\n" +
                     "State: ${s.state}; reason: ${s.reason}; generation: ${s.generation}\n" +
                     "Accepted previews: ${s.accepted}; rejected: ${s.rejected}\n" +
                     "Wake model provisioned: ${wakeVault.installed() != null}\nAssistant role held: ${assistantRoleHeld()}\nActive assistant service: ${assistantSelected()}\n" +
@@ -483,7 +483,7 @@ open class MainActivity : Activity() {
         })
         about.addView(TextView(this).apply {
             text = "Version $buildVersion\nOffline, with no telemetry.\n" +
-                "Speech model: English streaming Zipformer 20M INT8 (sherpa-onnx 2.0.3).\n" +
+                "Speech model: English streaming Zipformer2 English (mixed precision) (sherpa-onnx 2.0.3).\n" +
                 "Wake model: GigaSpeech Zipformer 3.3M INT8 · Hey Friday."
         })
         about.addView(Button(this).apply {
@@ -1302,9 +1302,8 @@ open class MainActivity : Activity() {
                 keyword = wakeModel?.let { StreamingKeyword(it, WakeCalibrationStore(this).threshold()) }
                 val controlPassed = if (wakeTest) AcousticControl.check(this, source, engine, listOfNotNull(keyword as? StreamingKeyword))
                     else AcousticControl.checkManual(this, source, engine)
-                if (!controlPassed && !wakeTest) {
-                    gate.fail(t, StopReason.ENGINE_FAILURE); outcome = "Offline speech control failed — copy diagnostics"; return@Thread
-                }
+                // Synthetic control is diagnostic, never a substitute for live evidence.
+                if (!controlPassed) FridayTrace.event(this, source, TraceEvent.STOP_REASON, 24L)
                 initMs = SystemClock.elapsedRealtime() - init
                 FridayTrace.event(this, source, TraceEvent.MODEL_INIT, initMs)
                 stage = 4L

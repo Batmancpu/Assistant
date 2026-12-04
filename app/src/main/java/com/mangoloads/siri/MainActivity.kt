@@ -128,6 +128,7 @@ class MainActivity : Activity() {
             if (setupStep >= 4) edit.putInt("step", 4).putBoolean("training-completed", false)
             edit.apply()
         }
+        if (!setupPrefs.contains("welcome-seen") && setupStep > 0) setupPrefs.edit().putBoolean("welcome-seen", true).apply()
         bootstrapAvailable = assets.list("bootstrap")?.toSet()?.containsAll(listOf("asr.zip", "kws.zip")) == true
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val pages = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -220,11 +221,7 @@ class MainActivity : Activity() {
                 if (wakeVault.installed() == null) {
                     if (bootstrapAvailable) provisionBundledModels()
                     else if (selected == null) choosePack(202) else importModel(selected, wake = true)
-                } else if (permitted()) {
-                    start(wakeTest = true, drill = enrollment)
-                } else {
-                    requestFor(111, Manifest.permission.RECORD_AUDIO)
-                }
+                } else beginVoiceTraining(liveCheck = true)
             }
         }
         layout.addView(wakeButton)
@@ -633,8 +630,8 @@ class MainActivity : Activity() {
             val label = item.text.toString().lowercase()
             val category = when {
                 item === modelButton || label.contains("reinstall") || label.contains("reset") ||
-                    label.contains("stop wake") || label.contains("diagnostic") || label.contains("calibrate") || item === wakeButton -> "Advanced & diagnostics"
-                item === enrollmentButton || item === practiceButton || label.contains("sound cues") || label.contains("haptic") ||
+                    label.contains("stop wake") || label.contains("diagnostic") || label.contains("calibrate") -> "Advanced & diagnostics"
+                item === wakeButton || item === enrollmentButton || item === practiceButton || label.contains("sound cues") || label.contains("haptic") ||
                     label.contains("voice cancellation") || label.contains("background wake") || label.contains("hands-free") -> "Voice & feedback"
                 label.contains("connected controls") || label.contains("default assistant") ||
                     label.contains("alerts") -> "Permissions & connected controls"
@@ -677,7 +674,7 @@ class MainActivity : Activity() {
         homePanel.addView(Button(this).apply {
             text = "Review guided setup"
             styleAction(this)
-            setOnClickListener { setupPrefs.edit().putInt("step", 0).apply(); renderSetup() }
+            setOnClickListener { setupPrefs.edit().putInt("step", 0).putBoolean("welcome-seen", false).apply(); renderSetup() }
         })
         layout.addView(homePanel)
         diagnosticsButton?.let { styleAction(it); layout.addView(it) }
@@ -801,12 +798,26 @@ class MainActivity : Activity() {
             4.takeIf { setupTrainingFinished || setupPrefs.getBoolean("training-completed", false) }
         ))
         if (step != setupStep) setupPrefs.edit().putInt("step", step).apply()
+        if (!setupPrefs.getBoolean("welcome-seen", false)) {
+            setupPanel.visibility = View.VISIBLE
+            homePanel.visibility = View.GONE
+            setupProgress.progress = 0
+            setupTitle.text = "Welcome to Friday"
+            setupDetail.text = "Your private, offline assistant. Audio stays on your phone; no account or internet access is required. Set up the microphone and teach Friday your wake phrase, then enable only the device controls you want."
+            setupPrimary.text = "Continue"
+            setupPrimary.isEnabled = !workerActive
+            setupSkip.visibility = View.GONE
+            setupPrimary.setOnClickListener {
+                if (canUseFriday()) { setupPrefs.edit().putBoolean("welcome-seen", true).apply(); renderSetup() }
+            }
+            return
+        }
         setupPanel.visibility = if (step < 9) View.VISIBLE else View.GONE
         homePanel.visibility = if (step >= 9) View.VISIBLE else View.GONE
         setupProgress.progress = step
         if (step >= 9) return
         setupSkip.visibility = if (step == 0) View.GONE else View.VISIBLE
-        setupSkip.text = if (step == 8) "Finish without background trial" else "Not now"
+        setupSkip.text = if (step == 8) "Finish setup" else "Not now"
         setupSkip.setOnClickListener { if (canUseFriday()) nextSetup() }
         setupPrimary.isEnabled = !importing && !workerActive
         val title: String
@@ -822,7 +833,7 @@ class MainActivity : Activity() {
             5 -> { title = "Accurate timer alerts"; body = "Allow exact alarms if you want precise timer and reminder alerts. You can skip this."; action = "Open alarm permissions"; run = { openSystemSettings(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, true) } }
             6 -> { title = "Device settings controls"; body = "Optional: allow Friday to change supported settings such as brightness and rotation."; action = "Allow system settings changes"; run = { openSystemSettings(android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS, true) } }
             7 -> { title = "Media controls"; body = "Optional: Android notification-listener access is needed for supported media-session controls. Friday does not inspect notification text. Already granted access is detected automatically."; action = "Open media access"; setupSkip.text = "Continue"; run = { openMediaAccess() } }
-            else -> { title = "Ready to try Friday"; body = "Test hands-free timers and brightness while your phone is awake and unlocked. Say “Hey Friday, set a timer for five minutes” or “Hey Friday, increase the brightness.” Other commands remain previews; outgoing communication still needs confirmation."; action = "Enable hands-free trial and finish"; run = { nextSetup(); startBackgroundTrial() } }
+            else -> { title = "Ready to try Friday"; body = "Test hands-free timers and brightness while your phone is awake and unlocked. Say “Hey Friday, set a timer for five minutes” or “Hey Friday, increase the brightness.” Other commands remain previews; outgoing communication still needs confirmation."; action = "Enable hands-free trial"; run = { startBackgroundTrial() } }
         }
         setupTitle.text = "Step ${step + 1} of 9 · $title"
         setupDetail.text = body
@@ -850,14 +861,14 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun beginVoiceTraining() {
+    private fun beginVoiceTraining(liveCheck: Boolean = false) {
         if (!canUseFriday() || !power.enabled || workerActive || importing || thermallyLimited) return
         if (wakeVault.installed() == null) { status.text = "Wake model not ready"; return }
-        if (!permitted()) { requestFor(108, Manifest.permission.RECORD_AUDIO); return }
+        if (!permitted()) { requestFor(if (liveCheck) 111 else 108, Manifest.permission.RECORD_AUDIO); return }
         hideConfirmation()
         HandsFreeTrial.revoke(this)
         stopService(Intent(this, BackgroundWakeService::class.java))
-        acousticCalibration.begin()
+        acousticCalibration.begin(liveCheck)
     }
 
     private fun requestFor(code: Int, vararg permissions: String) {
@@ -915,7 +926,7 @@ class MainActivity : Activity() {
             106 -> startBackgroundTrial()
             108 -> beginVoiceTraining()
             110 -> if (permitted()) start()
-            111 -> if (permitted()) start(wakeTest = true, drill = enrollment)
+            111 -> if (permitted()) beginVoiceTraining(liveCheck = true)
             112 -> if (permitted()) practiceButton.performClick()
         }
         renderSetup()
@@ -989,7 +1000,7 @@ class MainActivity : Activity() {
         wakeButton.visibility = if (ready) View.VISIBLE else View.GONE
         wakeButton.isEnabled = enabled && !importing && !workerActive
         wakeButton.text = when {
-            wakeVault.installed() != null -> "Test ${WakeConfig.PHRASE}"
+            wakeVault.installed() != null -> "Live ${WakeConfig.PHRASE} check"
             bootstrapAvailable -> "Retry offline wake model setup"
             pickedWakePack != null -> "Install selected wake pack"
             else -> "Choose offline wake pack"

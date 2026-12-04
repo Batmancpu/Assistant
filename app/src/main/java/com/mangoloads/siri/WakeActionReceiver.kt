@@ -74,25 +74,7 @@ class WakeActionReceiver : BroadcastReceiver() {
         if (intent.action != ACTION) return
         val command = WakeTrialCommand(intent.getStringExtra("kind").orEmpty(), intent.getIntExtra("value", -1))
         if (!command.valid() || !HandsFreeTrial.consume(context, intent.getStringExtra("session"), intent.getLongExtra("issued", -1L))) return
-        val outcome = try {
-            if (command.kind == "timer") {
-                if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED ||
-                    context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() != true ||
-                    context.getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms() != true) {
-                    HandsFreeTrial.Outcome.TIMER_UNAVAILABLE
-                } else if (TimerStore(context).create(UUID.randomUUID().toString(), command.value * 1000L)) {
-                    HandsFreeTrial.Outcome.TIMER_STARTED
-                } else HandsFreeTrial.Outcome.TIMER_UNAVAILABLE
-            } else {
-                val control = when (command.kind) {
-                    "brightness_up" -> DeviceControl.BRIGHTNESS_UP
-                    "brightness_down" -> DeviceControl.BRIGHTNESS_DOWN
-                    else -> DeviceControl.BRIGHTNESS
-                }
-                val result = HardwareActions(context).request(NativeCommand.Device(control, command.value))
-                if (result == "Setting updated") HandsFreeTrial.Outcome.SETTING_UPDATED else HandsFreeTrial.Outcome.SETTING_UNAVAILABLE
-            }
-        } catch (_: Exception) { HandsFreeTrial.Outcome.ACTION_UNCERTAIN }
+        val outcome = DirectLocalActions.execute(context, command).outcome
         HandsFreeTrial.report(context, outcome)
     }
     companion object {

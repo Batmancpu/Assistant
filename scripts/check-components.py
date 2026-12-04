@@ -14,6 +14,7 @@ expected = {
     ("receiver", "StopWakeReceiver"): ("", ""),
     ("receiver", "WakeActionReceiver"): ("", ""),
     ("activity", "MainActivity"): ("", ""),
+    ("activity", "AssistantCommandActivity"): ("", ""),
     ("service", "FridayTileService"): ("android.permission.BIND_QUICK_SETTINGS_TILE", ""),
     ("service", "FridayAssistantService"): ("android.permission.BIND_VOICE_INTERACTION", ":assistant"),
     ("service", "FridayAssistantSessionService"): ("android.permission.BIND_VOICE_INTERACTION", ":assistant"),
@@ -24,7 +25,7 @@ for node in app:
     if node.tag not in {"activity", "activity-alias", "provider", "receiver", "service"}:
         continue
     name = node.attrib[android + "name"].removeprefix(package + ".").removeprefix(".")
-    private = name in {"BackgroundWakeService", "StopWakeReceiver", "FridayTimerReceiver", "FridayReminderReceiver", "WakeActionReceiver"}
+    private = name in {"AssistantCommandActivity", "BackgroundWakeService", "StopWakeReceiver", "FridayTimerReceiver", "FridayReminderReceiver", "WakeActionReceiver"}
     assert node.attrib[android + "exported"] == ("false" if private else "true"), name
     if name == "BackgroundWakeService":
         kind = node.attrib[android + "foregroundServiceType"]

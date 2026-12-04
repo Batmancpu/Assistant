@@ -24,6 +24,13 @@ internal class SemanticEndpointer {
         candidate = NativeCommandParser.parse(normalized)
     }
 
+    /** Strict final equality is required for the limited hands-free trial. */
+    fun stableFinal(text: String, nativeEndpoint: Boolean): NativeCommand? {
+        val normalized = text.trim().lowercase(Locale.ROOT)
+        if (normalized != partial || !mayFinish(nativeEndpoint)) return null
+        return candidate?.takeIf { it == NativeCommandParser.parse(normalized) }
+    }
+
     fun mayFinish(nativeEndpoint: Boolean): Boolean {
         if (!nativeEndpoint || stableMillis < 100) return false
         val minimum = when (candidate) {

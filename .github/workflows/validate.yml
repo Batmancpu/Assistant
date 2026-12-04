@@ -73,7 +73,7 @@ jobs:
             sudo apt-get install -y -qq flite espeak-ng
             python3 -m venv "$RUNNER_TEMP/friday-acoustic"
             "$RUNNER_TEMP/friday-acoustic/bin/pip" install --only-binary=:all: sherpa-onnx==2.0.3 numpy==2.2.6
-            ACOUSTIC_BENCHMARK=1 "$RUNNER_TEMP/friday-acoustic/bin/python" scripts/check-acoustic-models.py
+            "$RUNNER_TEMP/friday-acoustic/bin/python" scripts/check-acoustic-models.py
           fi
       - name: Generate original feedback cues
         run: python3 scripts/prepare-feedback.py

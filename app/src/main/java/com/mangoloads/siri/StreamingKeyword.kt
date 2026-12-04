@@ -22,7 +22,7 @@ internal class StreamingKeyword(model: File, threshold: Float = WakeThresholds.B
         keywordsFile = File(model, "keywords.txt").path,
         keywordsThreshold = threshold
     ))
-    private val stream = try { spotter.createStream() } catch (failure: Throwable) {
+    private var stream = try { spotter.createStream() } catch (failure: Throwable) {
         spotter.release()
         throw failure
     }
@@ -42,6 +42,12 @@ internal class StreamingKeyword(model: File, threshold: Float = WakeThresholds.B
 
     override fun reset() = spotter.reset(stream)
 
+    /** Use a fresh stream so sample coordinates cannot leak between utterances. */
+    fun nextUtterance() {
+        val next = spotter.createStream()
+        stream.release()
+        stream = next
+    }
     override fun close() {
         try { stream.release() } finally { spotter.release() }
     }

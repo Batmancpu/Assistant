@@ -30,12 +30,19 @@ internal object HandsFreeTrial {
 
     fun consume(context: Context, session: String?, issued: Long): Boolean {
         val p = prefs(context)
-        if (session == null || p.getString("session", null) != session || !FridayPower(context).enabled ||
-            !WakeTrialCommand.fresh(issued, SystemClock.elapsedRealtime(), p.getLong("last-issue", 0))) return false
+        val blocked = when {
+            session == null || p.getString("session", null) != session -> 1L
+            !FridayPower(context).enabled -> 2L
+            !WakeTrialCommand.fresh(issued, SystemClock.elapsedRealtime(), p.getLong("last-issue", 0)) -> 3L
+            else -> 0L
+        }
+        if (blocked != 0L) { FridayTrace.event(context, TraceSource.ACTION, TraceEvent.ACTION_BLOCK, blocked); return false }
         val keyguard = context.getSystemService(KeyguardManager::class.java) ?: return false
         if (keyguard.isDeviceLocked || keyguard.isKeyguardLocked ||
             context.getSystemService(PowerManager::class.java)?.isInteractive != true ||
-            context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return false
+            context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            FridayTrace.event(context, TraceSource.ACTION, TraceEvent.ACTION_BLOCK, 4L); return false
+        }
         // Consume before execution; no retries after an uncertain side effect.
         return p.edit().putLong("last-issue", issued).commit()
     }
@@ -73,7 +80,9 @@ class WakeActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION) return
         val command = WakeTrialCommand(intent.getStringExtra("kind").orEmpty(), intent.getIntExtra("value", -1))
-        if (!command.valid() || !HandsFreeTrial.consume(context, intent.getStringExtra("session"), intent.getLongExtra("issued", -1L))) return
+        val accepted = command.valid() && HandsFreeTrial.consume(context, intent.getStringExtra("session"), intent.getLongExtra("issued", -1L))
+        FridayTrace.event(context, TraceSource.ACTION, TraceEvent.ACTION_AUTH, accepted.bit())
+        if (!accepted) return
         val outcome = DirectLocalActions.execute(context, command).outcome
         HandsFreeTrial.report(context, outcome)
     }

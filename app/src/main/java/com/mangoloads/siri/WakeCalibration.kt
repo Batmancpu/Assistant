@@ -6,7 +6,8 @@ internal object WakeThresholds {
     const val REVISION = "gigaspeech-kws-en-3.3m-20240101-v1"
 }
 
-internal class WakeCalibration {
+internal class WakeCalibration(currentThreshold: Float = WakeThresholds.BASELINE) {
+    val currentIndex = WakeThresholds.candidates.indexOf(currentThreshold).takeIf { it >= 0 } ?: 1
     private val practice = intArrayOf(0, 0, 0)
     private val positives = intArrayOf(0, 0, 0)
     private val falsePositives = intArrayOf(0, 0, 0)
@@ -37,10 +38,11 @@ internal class WakeCalibration {
 
     fun eligibleThreshold(): Float? {
         if (!finished) return null
-        val chosen = listOf(0, 2).maxBy { practice[it] }
-        if (practice[chosen] < practice[1] || positives[chosen] < 4 || falsePositives[chosen] != 0) return null
-        if (positives[chosen] < positives[1] || falsePositives[chosen] > falsePositives[1]) return null
-        if (positives[chosen] == positives[1] && falsePositives[chosen] == falsePositives[1]) return null
+        val chosen = WakeThresholds.candidates.indices.filter { it != currentIndex }
+            .maxWithOrNull(compareBy<Int> { practice[it] }.thenBy { WakeThresholds.candidates[it] }) ?: return null
+        if (practice[chosen] < practice[currentIndex] || positives[chosen] < 4 || falsePositives[chosen] != 0) return null
+        if (positives[chosen] < positives[currentIndex] || falsePositives[chosen] > falsePositives[currentIndex]) return null
+        if (positives[chosen] == positives[currentIndex] && falsePositives[chosen] == falsePositives[currentIndex]) return null
         return WakeThresholds.candidates[chosen]
     }
 }

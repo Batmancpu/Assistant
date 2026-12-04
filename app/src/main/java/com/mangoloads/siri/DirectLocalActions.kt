@@ -17,6 +17,11 @@ internal object DirectLocalActions {
     data class Result(val outcome: HandsFreeTrial.Outcome, val detail: String = outcome.label, val timerId: String? = null)
 
     fun execute(context: Context, command: WakeTrialCommand): Result {
+        val result = executeInternal(context, command)
+        FridayTrace.event(context, TraceSource.ACTION, TraceEvent.ACTION_RESULT, result.outcome.ordinal.toLong())
+        return result
+    }
+    private fun executeInternal(context: Context, command: WakeTrialCommand): Result {
         if (!command.valid()) return Result(HandsFreeTrial.Outcome.ACTION_REJECTED)
         return try {
             val lock = context.getSystemService(KeyguardManager::class.java)
@@ -52,7 +57,8 @@ internal object DirectLocalActions {
                 if (result == "Setting updated") Result(HandsFreeTrial.Outcome.SETTING_UPDATED)
                 else Result(HandsFreeTrial.Outcome.SETTING_UNAVAILABLE, result)
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            FridayTrace.exception(context, TraceSource.ACTION, e, 1L)
             // A timer may have been stored before a scheduling failure. Never retry
             // the action automatically or claim it certainly did not happen.
             Result(HandsFreeTrial.Outcome.ACTION_UNCERTAIN)

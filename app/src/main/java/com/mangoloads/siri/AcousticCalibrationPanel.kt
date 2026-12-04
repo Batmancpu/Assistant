@@ -30,6 +30,7 @@ internal class AcousticCalibrationPanel(
     private val completed: () -> Unit = {}
 ) {
     private var dialog: AlertDialog? = null
+    private var transcriptView: TextView? = null
     private var operation: Operation? = null
     private val store = WakeCalibrationStore(activity)
     private var lastDiagnostics = "Voice training: not run in this activity"
@@ -37,14 +38,17 @@ internal class AcousticCalibrationPanel(
         val cancelled = AtomicBoolean(false)
         val recorder = AtomicReference<AudioRecord?>()
     }
-    private data class Counts(var samples: Int = 0, var attempts: Int = 0, var hits: Int = 0,
-        var rejected: Int = 0, var silentFrames: Long = 0, var frames: Long = 0) {
-        fun summary() = "Voice training: samples $samples/30; utterances $attempts; baseline KWS hits $hits; rejected $rejected; audio frames $frames; quiet frames $silentFrames"
+    private class Counts(private val liveCheck: Boolean) {
+        val stats = WakeTrainingStats()
+        var silentFrames = 0L
+        var frames = 0L
+        fun summary() = (if (liveCheck) "Live wake check: " else "Wake calibration: ") +
+            stats.summary() + "; audio frames $frames; quiet frames $silentFrames"
     }
 
     fun diagnostics() = lastDiagnostics
 
-    fun begin() {
+    fun begin(liveCheck: Boolean = false) {
         if (!allowed() || operation != null) return
         if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             report("Microphone permission is required"); return
@@ -57,42 +61,67 @@ internal class AcousticCalibrationPanel(
             val pad = (24 * resources.displayMetrics.density).toInt()
             setPadding(pad, pad, pad, pad)
         }
-        val progress = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply { max = 30 }
-        val counter = TextView(activity).apply { text = "0 of 30 samples"; textSize = 15f }
-        val prompt = TextView(activity).apply { text = run.prompt; textSize = 23f; setPadding(0, 16, 0, 16) }
+        val progress = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply { max = if (liveCheck) 10 else 20 }
+        val counter = TextView(activity).apply { text = if (liveCheck) "0 of 10 attempts" else "Practice · 0 of 20 samples"; textSize = 15f }
+        val prompt = TextView(activity).apply {
+            text = if (liveCheck) "Say Hey Friday naturally" else run.prompt
+            textSize = 23f; setPadding(0, 16, 0, 16)
+        }
         val state = TextView(activity).apply {
             text = "Preparing models and microphone…"; textSize = 17f
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        val heard = TextView(activity).apply { textSize = 16f; text = "Heard: —"; setPadding(0, 16, 0, 8) }
-        val explanation = TextView(activity).apply {
-            text = "Say one phrase, pause briefly, then follow the next prompt. The microphone stays open during training. What Friday hears is shown only here; nothing is saved or sent."
+        val signal = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            contentDescription = "Relative microphone activity, not a calibrated sound level"
         }
-        listOf(progress, counter, prompt, state, heard, explanation).forEach { body.addView(it) }
-        dialog = AlertDialog.Builder(activity).setTitle("Teach Hey Friday").setView(body)
+        val signalLabel = TextView(activity).apply { text = "Microphone activity"; textSize = 14f }
+        val heard = TextView(activity).apply { textSize = 16f; text = "Heard: —"; setPadding(0, 16, 0, 8); isSaveEnabled = false }
+        transcriptView = heard
+        val lastResult = TextView(activity).apply { textSize = 16f; text = "No completed utterance yet" }
+        val statistics = TextView(activity).apply { textSize = 14f; setPadding(0, 12, 0, 12) }
+        val explanation = TextView(activity).apply {
+            text = if (liveCheck) "Say Hey Friday ten times, pausing briefly between phrases. This checks the currently installed sensitivity without changing it. Speech text and audio are not saved."
+                else "One continuous session: 20 practice samples, then 10 independent validation samples. Follow each prompt and pause briefly. ASR text, wake detection and sample collection are separate results; no audio or transcript is saved."
+        }
+        listOf(progress, counter, prompt, state, signalLabel, signal, heard, lastResult, statistics, explanation).forEach { body.addView(it) }
+        val scroll = android.widget.ScrollView(activity).apply { addView(body) }
+        dialog = AlertDialog.Builder(activity).setTitle(if (liveCheck) "Live Hey Friday check" else "Teach Hey Friday").setView(scroll)
             .setNegativeButton("Stop") { _, _ -> cancel() }.create()
         dialog?.setOnCancelListener { cancel() }
         dialog?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         dialog?.show()
-        fun update(message: String, transcription: String?, index: Int, nextPrompt: String, counts: String) {
+        fun update(message: String, transcription: String?, index: Int, nextPrompt: String, counts: String, level: Int, final: Boolean) {
             activity.runOnUiThread {
                 if (operation !== work || work.cancelled.get() || !allowed()) return@runOnUiThread
                 lastDiagnostics = counts
-                counter.text = "$index of 30 samples"
-                progress.progress = index
+                if (liveCheck) {
+                    counter.text = "$index of 10 attempts"
+                    progress.max = 10; progress.progress = index
+                } else if (index < 20) {
+                    counter.text = "Practice · $index of 20 samples"
+                    progress.max = 20; progress.progress = index
+                } else {
+                    counter.text = "Validation · ${index - 20} of 10 samples"
+                    progress.max = 10; progress.progress = index - 20
+                }
                 prompt.text = nextPrompt
-                state.text = message
+                signal.progress = level.coerceIn(0, 100)
+                statistics.text = counts
+                state.text = if (final) "Ready — pause briefly, then follow the prompt" else message
+                if (final) lastResult.text = message
                 // Volatile, bounded display only; never included in status/report or persistence.
-                if (transcription != null) heard.text = "Heard: " + transcription.take(160).ifBlank { "No speech recognized" }
+                if (transcription != null) heard.text = (if (final) "Final: " else "Heard: ") +
+                    transcription.take(160).ifBlank { if (final) "No speech recognized" else "—" }
             }
         }
         Thread({
-            val counts = Counts()
+            val counts = Counts(liveCheck)
             var finished = false
             var message = "Training stopped"
             try {
-                message = capture(work, run, counts, ::update)
-                if (run.finished && !work.cancelled.get()) {
+                message = capture(work, run, counts, liveCheck, ::update)
+                if (!liveCheck && run.finished && !work.cancelled.get()) {
                     val threshold = run.eligibleThreshold()
                     if (threshold != null) store.save(threshold)
                     message = if (threshold == null) "Training completed. Existing sensitivity retained." else "Training completed. Wake sensitivity updated."
@@ -110,16 +139,23 @@ internal class AcousticCalibrationPanel(
                     lastDiagnostics = summary
                     if (work.cancelled.get() || !allowed()) return@runOnUiThread
                     heard.text = ""
+                    transcriptView = null
                     dialog?.dismiss(); dialog = null
-                    report(result)
+                    report(if (liveCheck) "$result · wake hits ${counts.stats.positiveHits}/${counts.stats.positiveAttempts}; ASR matches ${counts.stats.asrMatches}" else result)
                     if (done) completed()
                 }
             }
         }, "friday-live-training").start()
     }
 
-    private fun capture(work: Operation, run: WakeCalibration, counts: Counts,
-        update: (String, String?, Int, String, String) -> Unit): String {
+    private fun capture(work: Operation, run: WakeCalibration, counts: Counts, liveCheck: Boolean,
+        update: (String, String?, Int, String, String, Int, Boolean) -> Unit): String {
+        fun done() = if (liveCheck) counts.stats.attempts >= 10 else run.finished
+        fun index() = if (liveCheck) counts.stats.attempts else run.index
+        fun prompt() = if (liveCheck) "Say Hey Friday naturally" else run.prompt
+        fun show(message: String, transcription: String? = null, level: Int = 0, final: Boolean = false) {
+            update(message, transcription, index(), prompt(), counts.summary(), level, final)
+        }
         val model = locateModel() ?: return "Wake model unavailable"
         val asr = locateAsr() ?: return "Speech model unavailable"
         val audio = activity.getSystemService(AudioManager::class.java) ?: return "Audio manager unavailable"
@@ -141,7 +177,8 @@ internal class AcousticCalibrationPanel(
                 if (work.cancelled.get()) return "Training stopped"
                 val recognizer = StreamingSpeech(asr)
                 speech = recognizer
-                for (threshold in WakeThresholds.candidates) {
+                val thresholds = if (liveCheck) listOf(store.threshold()) else WakeThresholds.candidates
+                for (threshold in thresholds) {
                     if (work.cancelled.get()) return "Training stopped"
                     detectors.add(StreamingKeyword(model, threshold))
                 }
@@ -154,7 +191,7 @@ internal class AcousticCalibrationPanel(
                     if (mic.state != AudioRecord.STATE_INITIALIZED || work.cancelled.get()) return "Microphone not ready"
                     mic.startRecording()
                     if (mic.recordingState != AudioRecord.RECORDSTATE_RECORDING) return "Microphone not recording"
-                    update("Ready — speak now", "", run.index, run.prompt, counts.summary())
+                    show("Ready — speak now", "")
                     var noise = 0.003
                     var active = false
                     var samples = 0L
@@ -179,7 +216,7 @@ internal class AcousticCalibrationPanel(
                         samples = 0; voiced = 0; quiet = 0; peak = 0f; clipped = 0
                         hits = BooleanArray(detectors.size); active = false
                     }
-                    while (!work.cancelled.get() && !run.finished && SystemClock.elapsedRealtime() < deadline) {
+                    while (!work.cancelled.get() && !done() && SystemClock.elapsedRealtime() < deadline) {
                         if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ||
                             audio.mode != AudioManager.MODE_NORMAL || mic.activeRecordingConfiguration?.isClientSilenced == true) return "Microphone permission or access interrupted"
                         var filled = 0
@@ -201,56 +238,59 @@ internal class AcousticCalibrationPanel(
                             if (abs(pcm[i].toInt()) >= 32760) frameClips++
                         }
                         val rms = sqrt(squares / pcm.size)
+                        val level = (framePeak * 400f).toInt().coerceIn(0, 100)
                         val speaking = rms >= maxOf(0.0035, noise * 3.0) && framePeak >= 0.012f
                         if (!speaking) counts.silentFrames++ else lastSpeech = SystemClock.elapsedRealtime()
                         if (!active && !speaking) noise = (noise * 0.97 + rms * 0.03).coerceIn(0.001, 0.03)
                         if (blockedUntilQuiet) {
                             quiet = if (speaking) 0 else quiet + 1
-                            if (quiet >= 20) { blockedUntilQuiet = false; quiet = 0; update("Ready — speak now", null, run.index, run.prompt, counts.summary()) }
+                            if (quiet >= 20) { blockedUntilQuiet = false; quiet = 0; show("Ready — speak now", level = level) }
                             continue
                         }
                         if (!active) {
                             preRoll.addLast(frame.copyOf())
                             if (preRoll.size > 10) preRoll.removeFirst().fill(0f)
                             if (!speaking) {
+                                if (counts.frames % 5L == 0L) show("Ready — speak now", level = level)
                                 if (SystemClock.elapsedRealtime() - lastSpeech > 45_000L) return "Training paused after no speech. Tap Start to retry."
                                 continue
                             }
                             active = true; voiced = 1; peak = framePeak; clipped = frameClips
                             for (part in preRoll) { feed(part); part.fill(0f) }
                             preRoll.clear()
-                            update("Listening…", null, run.index, run.prompt, counts.summary())
+                            show("Listening…", "", level)
                             continue
                         }
                         if (speaking) { voiced++; quiet = 0 } else quiet++
                         peak = maxOf(peak, framePeak); clipped += frameClips
                         feed(frame)
-                        if (samples % 3200L == 0L) update("Listening…", recognizer.text(), run.index, run.prompt, counts.summary())
+                        if (samples % 3200L == 0L) show("Listening…", recognizer.text(), level)
                         val tooLong = samples >= 80_000L
                         if (quiet < 25 && !tooLong) continue
-                        counts.attempts++
                         // Extra silence only flushes this private training sample, never execution.
                         if (!tooLong) {
                             val padding = FloatArray(320)
                             repeat(15) { feed(padding) }
                         }
                         val raw = recognizer.text().take(160)
-                        val usable = !tooLong && voiced >= 8 && peak >= 0.012f &&
-                            clipped <= maxOf(1L, samples / 100) &&
-                            WakePracticeAcceptance.matches(run.index, raw, hits.any { it })
-                        val baselineHit = hits.getOrElse(1) { false }
-                        if (baselineHit) counts.hits++
-                        val accepted = usable && run.record(hits.toList(), true)
-                        if (accepted) counts.samples = run.index else counts.rejected++
+                        val promptedIndex = if (liveCheck) 0 else run.index
+                        val positive = liveCheck || promptedIndex < 25
+                        val asrMatched = WakePracticeAcceptance.matches(promptedIndex, raw, false)
+                        val wakeHit = hits.getOrElse(if (liveCheck) 0 else 1) { false }
+                        val quality = !tooLong && voiced >= 8 && peak >= 0.012f &&
+                            clipped <= maxOf(1L, samples / 100)
+                        val usable = quality && WakePracticeAcceptance.matches(promptedIndex, raw, hits.any { it })
+                        val accepted = if (liveCheck) usable else usable && run.record(hits.toList(), true)
+                        counts.stats.observe(positive, wakeHit, asrMatched, accepted)
                         val result = when {
                             tooLong -> "Too long — pause between phrases"
-                            !accepted -> "Not matched — try the same phrase again"
-                            baselineHit && run.index <= 25 -> "✓ Sample accepted · wake detected"
-                            run.index > 25 -> "✓ Validation sample collected"
-                            else -> "Sample collected · baseline wake missed"
+                            !quality -> "Audio quality insufficient · wake ${if (wakeHit) "detected" else "not detected"}"
+                            !positive -> "Negative prompt · wake ${if (wakeHit) "detected (false activation)" else "not detected"}"
+                            wakeHit -> "Wake detected · ASR ${if (asrMatched) "matched" else "did not match"}"
+                            else -> "Wake not detected · ASR ${if (asrMatched) "matched" else "did not match"}"
                         }
-                        update(result + if (run.finished) "" else " · say the next phrase", raw, run.index, run.prompt, counts.summary())
-                        if (run.finished) break
+                        show(result + if (!liveCheck) (if (accepted) " · sample collected" else " · repeat this prompt") else "", raw, final = true)
+                        if (done()) break
                         restart()
                         if (tooLong) blockedUntilQuiet = true
                     }
@@ -265,7 +305,7 @@ internal class AcousticCalibrationPanel(
             detectors.forEach { try { it.close() } catch (_: Exception) {} }
             speech?.close()
         }
-        return if (run.finished) "Training completed" else "Training stopped or timed out"
+        return if (done()) { if (liveCheck) "Live check complete" else "Training completed" } else if (liveCheck) "Live check stopped or timed out" else "Training stopped or timed out"
     }
 
     fun reset() {
@@ -276,6 +316,8 @@ internal class AcousticCalibrationPanel(
     }
 
     fun cancel() {
+        transcriptView?.text = ""
+        transcriptView = null
         dialog?.dismiss(); dialog = null
         operation?.apply {
             cancelled.set(true)

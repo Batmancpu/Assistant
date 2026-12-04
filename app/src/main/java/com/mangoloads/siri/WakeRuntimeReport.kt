@@ -1,0 +1,73 @@
+package com.mangoloads.siri
+
+import android.content.Context
+import android.os.SystemClock
+import android.util.AtomicFile
+import java.io.File
+
+/** Optional content-free lifecycle information written only on state changes. */
+internal class WakeRuntimeReport(context: Context) {
+    private val file = AtomicFile(File(context.noBackupFilesDir, "wake-runtime.txt"))
+    var detections = 0
+    var previews = 0
+    var discontinuities = 0
+    var estimatedQueueMillis = 0L
+
+    fun write(state: WakeTrialState) {
+        val fields = """${state.name}
+${SystemClock.elapsedRealtime()}
+$detections
+$previews
+$discontinuities
+$estimatedQueueMillis
+"""
+        try {
+            val stream = file.startWrite()
+            try { stream.write(fields.toByteArray()); file.finishWrite(stream) }
+            catch (failure: Exception) { file.failWrite(stream); throw failure }
+        } catch (_: Exception) {
+            // Failure to save diagnostics cannot keep capture active.
+        }
+    }
+
+    fun readSummary(): String {
+        return try {
+            val lines = file.openRead().use { it.readNBytes(256).decodeToString().trim().split('\n') }
+            require(lines.size == 6)
+            val state = WakeTrialState.valueOf(lines[0])
+            val time = lines[1].toLong()
+            val now = SystemClock.elapsedRealtime()
+            val age = if (time !in 0..now) "earlier boot" else "${(now - time) / 1000}s ago"
+            val counts = lines.drop(2).map { it.toLong().also { n -> require(n >= 0) } }
+            "Wake trial last event: ${state.label} ($age); detections ${counts[0]}; accepted previews ${counts[1]}; " +
+                "continuity losses ${counts[2]}; queued audio estimate ${counts[3]} ms"
+        } catch (_: Exception) {
+            "Wake trial last event unavailable"
+        }
+    }
+}
+
+internal enum class WakeTrialState(val label: String) {
+    PREPARING("preparing microphone"), LISTENING("KWS capture started"), DETECTED("wake detected"),
+    PREVIEW("command preview validated"), REJECTED("command preview rejected"),
+    BUSY("microphone unavailable"), LIMITED("thermal or memory pressure"), LOST("audio continuity lost"), STOPPED("stopped")
+}
+
+internal object WakeTail {
+    /**
+     * A KWS trial preserves the last-token onset in the audio. Strip known wake residue
+     * from the transcript only after a real detector hit, and only for preview.
+     */
+    fun command(raw: String): String {
+        var value = raw.trim()
+        for (phrase in listOf("hey friday", "friday", "day")) {
+            if (value.startsWith(phrase, ignoreCase = true) && value.getOrNull(phrase.length)?.let {
+                    it.isWhitespace() || it in ",.!?"
+                } == true) {
+                value = value.substring(phrase.length).trimStart(' ', ',', '.', '!', '?')
+                break
+            }
+        }
+        return value
+    }
+}

@@ -444,7 +444,8 @@ class MainActivity : Activity() {
                 getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(
                     "Friday diagnostics", "Friday $buildVersion\nModel provisioned: ${vault.installed() != null}\nMicrophone permission: ${permitted()}\n" + "Engine: sherpa-onnx 2.0.3 / Zipformer 20M INT8\n" +
                     "State: ${s.state}; reason: ${s.reason}; generation: ${s.generation}\n" +
-                    "Accepted previews: ${s.accepted}; rejected: ${s.rejected}\n" + report))
+                    "Accepted previews: ${s.accepted}; rejected: ${s.rejected}\n" +
+                    WakeRuntimeReport(this@MainActivity).readSummary() + "\n" + report))
             }
         })
         layout.addView(Button(this).apply {
@@ -945,7 +946,10 @@ class MainActivity : Activity() {
                     }
                     endpointer.frame(frameLevel)
                     val nativeEndpoint = engine.endpoint()
-                    if (captured % 1600L == 0L) endpointer.prepare(engine.text(), 100)
+                    if (captured % 1600L == 0L) {
+                        val partial = engine.text()
+                        endpointer.prepare(if (wakeTest && detected) WakeTail.command(partial) else partial, 100)
+                    }
                     val ended = endpointer.mayFinish(nativeEndpoint)
                     decodeNs += SystemClock.elapsedRealtimeNanos() - start
                     pcm.fill(0); samples.fill(0f); filled = 0
@@ -957,7 +961,8 @@ class MainActivity : Activity() {
                         callback?.let { rec.unregisterAudioRecordingCallback(it) }; callback = null
                         rec.release(); mic = null
                         if (gate.current(t)) {
-                            preview = gate.finish(t, engine.text())
+                            val finished = engine.text()
+                            preview = gate.finish(t, if (wakeTest && detected) WakeTail.command(finished) else finished)
                             outcome = if (preview == null) "No supported preview" else "Supported recognition preview"
                         }
                         break

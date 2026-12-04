@@ -30,20 +30,23 @@ import kotlin.math.abs
 /** Explicitly started software wake trial. Background samples stay in bounded RAM. */
 class BackgroundWakeService : Service() {
     private val stop = AtomicBoolean(false)
+    private val discontinuity = AtomicBoolean(false)
+    private val terminal = AtomicReference(WakeTrialState.STOPPED)
     private val activeRecorder = AtomicReference<AudioRecord?>()
     private val frames = ArrayBlockingQueue<Frame>(100)
     private var worker: Thread? = null
+    private val report by lazy { WakeRuntimeReport(this) }
     private val audio by lazy { requireNotNull(getSystemService(AudioManager::class.java)) }
     private val thermal by lazy { requireNotNull(getSystemService(PowerManager::class.java)) }
     private val thermalListener = PowerManager.OnThermalStatusChangedListener {
-        if (it >= PowerManager.THERMAL_STATUS_SEVERE) end("Paused for thermal pressure")
+        if (it >= PowerManager.THERMAL_STATUS_SEVERE) end("Paused for thermal pressure", WakeTrialState.LIMITED)
     }
     private val modeListener = AudioManager.OnModeChangedListener {
-        if (it != AudioManager.MODE_NORMAL) end("Microphone yielded to another audio session")
+        if (it != AudioManager.MODE_NORMAL) end("Microphone yielded to another audio session", WakeTrialState.BUSY)
     }
     private val recordListener = object : AudioManager.AudioRecordingCallback() {
         override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>) {
-            if (configs.any { it.isClientSilenced }) end("Microphone silenced by Android")
+            if (configs.any { it.isClientSilenced }) end("Microphone silenced by Android", WakeTrialState.BUSY)
         }
     }
     private data class Frame(val firstSample: Long, val data: FloatArray)
@@ -71,6 +74,7 @@ class BackgroundWakeService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        report.write(WakeTrialState.PREPARING)
         audio.addOnModeChangedListener(mainExecutor, modeListener)
         thermal.addThermalStatusListener(mainExecutor, thermalListener)
         worker = Thread(::runTrial, "friday-wake-decoder").also { it.start() }
@@ -85,7 +89,7 @@ class BackgroundWakeService : Service() {
             }
             val lease = MicrophoneLease.acquire(this)
             if (lease == null) {
-                end("Microphone already in use by Friday")
+                end("Microphone already in use by Friday", WakeTrialState.BUSY)
                 return
             }
             lease.use {
@@ -99,6 +103,8 @@ class BackgroundWakeService : Service() {
         } catch (_: LinkageError) {
             if (!stop.get()) end("Wake runtime unavailable")
         } finally {
+            if (discontinuity.get()) report.discontinuities++
+            report.write(if (discontinuity.get()) WakeTrialState.LOST else terminal.get())
             mainExecutor.execute { stopSelf() }
         }
     }
@@ -120,6 +126,7 @@ class BackgroundWakeService : Service() {
             mic.startRecording()
             check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING)
             if (mic.activeRecordingConfiguration?.isClientSilenced == true) return
+            report.write(WakeTrialState.LISTENING)
             publish("Listening for Hey Friday")
             reader = Thread({ capture(mic) }, "friday-wake-capture").also { it.start() }
             var streamOrigin = -1L
@@ -129,10 +136,15 @@ class BackgroundWakeService : Service() {
                     if (streamOrigin < 0) streamOrigin = frame.firstSample
                     history.append(frame.data)
                     val hit = detector.accept(frame.data, frame.firstSample - streamOrigin) ?: continue
+                    report.detections++
+                    report.estimatedQueueMillis = frames.size * 20L
+                    report.write(WakeTrialState.DETECTED)
                     val unlocked = getSystemService(KeyguardManager::class.java)?.isDeviceLocked == false
                     if (unlocked) {
                         val received = commandTrial(asr, history, hit.retainedSample)
                         if (stop.get()) break
+                        if (received) report.previews++
+                        report.write(if (received) WakeTrialState.PREVIEW else WakeTrialState.REJECTED)
                         publish(if (received) "Wake command preview received" else "Wake command not validated")
                     }
                     history.clear()
@@ -174,6 +186,7 @@ class BackgroundWakeService : Service() {
                     used = 0
                     if (!frames.offer(frame)) {
                         frame.data.fill(0f)
+                        discontinuity.set(true)
                         end("Audio continuity lost")
                         break
                     }
@@ -203,9 +216,9 @@ class BackgroundWakeService : Service() {
                     try {
                         engine.accept(frame.data)
                         gate.frame(frame.data.maxOf { abs(it) })
-                        if (frame.firstSample % 1600L == 0L) gate.prepare(engine.text(), 100)
+                        if (frame.firstSample % 1600L == 0L) gate.prepare(WakeTail.command(engine.text()), 100)
                         if (gate.mayFinish(engine.endpoint())) {
-                            return NativeCommandParser.parse(engine.text()) != null
+                            return NativeCommandParser.parse(WakeTail.command(engine.text())) != null
                         }
                     } finally {
                         frame.data.fill(0f)
@@ -238,7 +251,8 @@ class BackgroundWakeService : Service() {
         try { activeRecorder.getAndSet(null)?.stop() } catch (_: RuntimeException) { }
     }
 
-    private fun end(reason: String) {
+    private fun end(reason: String, state: WakeTrialState = WakeTrialState.STOPPED) {
+        terminal.set(state)
         publish(reason)
         stop.set(true)
         haltRecorder()
@@ -246,7 +260,7 @@ class BackgroundWakeService : Service() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL && level < android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) end("Paused for memory pressure")
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL && level < android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) end("Paused for memory pressure", WakeTrialState.LIMITED)
     }
 
     override fun onDestroy() {

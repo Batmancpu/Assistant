@@ -64,9 +64,25 @@ internal class ReminderPanel(private val activity: Activity, private val allowed
                 }
             }
         if (item != null && !isNew) dialog.setNeutralButton("Remove") { _, _ ->
-            if (allowed()) report(safely { if (store.remove(item.id) != null) "Reminder removed" else "Reminder unavailable" })
+            if (allowed()) removeWithUndo(item.id)
         }
         display(dialog.create())
+    }
+
+    private fun removeWithUndo(id: String) {
+        val removed = try { store.remove(id) } catch (_: Exception) { null }
+        if (removed == null) {
+            report("Reminder unavailable")
+            return
+        }
+        val expires = android.os.SystemClock.elapsedRealtime() + 20_000L
+        display(AlertDialog.Builder(activity).setTitle("Reminder removed")
+            .setNegativeButton("Close", null)
+            .setPositiveButton("Undo") { _, _ ->
+                if (allowed() && android.os.SystemClock.elapsedRealtime() < expires) {
+                    report(safely { if (store.save(removed)) "Reminder restored" else "Reminder can no longer be restored" })
+                }
+            }.create())
     }
 
     private fun display(dialog: AlertDialog) {

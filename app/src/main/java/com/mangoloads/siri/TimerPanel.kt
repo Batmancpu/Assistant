@@ -43,6 +43,13 @@ internal class TimerPanel(private val activity: Activity, private val allowed: (
         "Timer updated"
     }
 
+    /** Select the timer created by the shared direct executor for contextual edits. */
+    fun selectCreated(id: String) {
+        if (!allowed()) return
+        try { if (store.read().any { it.id == id }) selection.select(id, store.clock().elapsed) }
+        catch (_: Exception) { /* Timer exists independently; selection is optional. */ }
+    }
+
     fun resume() { try { store.reconcile() } catch (_: Exception) { } }
 
     fun show() {

@@ -52,10 +52,10 @@ internal class CommunicationFlow(
         if (result != Activity.RESULT_OK || channel == null || uri?.scheme != "content"
             || uri.authority != ContactsContract.AUTHORITY) return
         selected = channel to uri
-        onUnlocked()
+        resumePendingSelection()
     }
 
-    fun onUnlocked() {
+    fun resumePendingSelection() {
         if (!allowed()) return
         val (channel, uri) = selected ?: return
         selected = null

@@ -39,10 +39,10 @@ internal class PracticeTransfer(
             return
         }
         selected = uri to (request == EXPORT)
-        unlocked()
+        resumePendingTransfer()
     }
 
-    fun unlocked() {
+    fun resumePendingTransfer() {
         if (!allowed()) return
         val (uri, export) = selected ?: return
         selected = null

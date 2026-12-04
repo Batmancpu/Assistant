@@ -7,10 +7,7 @@ import android.content.SharedPreferences
 import android.os.PowerManager
 import android.app.KeyguardManager
 import android.content.Intent
-import android.hardware.biometrics.BiometricManager
-import android.hardware.biometrics.BiometricPrompt
 import android.net.Uri
-import android.os.CancellationSignal
 import android.view.View
 import android.view.WindowManager
 import android.view.WindowInsets
@@ -99,22 +96,17 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var button: Button
     private val gate = AudioGate()
-    private val access = AppAccess()
     private val screenOffReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context, intent: Intent) {
             if (intent.action != Intent.ACTION_SCREEN_OFF) return
-            access.lock()
+            visible = false
+            practiceTransfer.pause()
             pendingPermissionAction = 0
             pendingPermissionAt = 0L
-            promptCancellation?.cancel()
-            promptCancellation = null
             suspendCapture("Phone locked")
             renderAccess()
         }
     }
-    private var promptCancellation: CancellationSignal? = null
-    private lateinit var locked: LinearLayout
-    private lateinit var lockStatus: TextView
     private lateinit var content: LinearLayout
     private lateinit var about: LinearLayout
     private var visible = false // Main thread only.
@@ -146,12 +138,6 @@ class MainActivity : Activity() {
             setImageResource(R.drawable.ic_friday_sphere)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        locked = page()
-        locked.addView(identityMark(96))
-        locked.addView(TextView(this).apply { text = "Friday"; textSize = 24f })
-        lockStatus = TextView(this).apply { text = "Unlock Friday to continue securely." }
-        locked.addView(lockStatus)
-        locked.addView(Button(this).apply { text = "Unlock Friday"; setOnClickListener { unlock() } })
         content = page()
         about = page()
         val layout = content
@@ -557,7 +543,6 @@ class MainActivity : Activity() {
             setOnClickListener { if (canUseFriday()) renderAccess() }
         })
         organizeHome(layout, identityMark(64))
-        pages.addView(locked)
         pages.addView(content)
         pages.addView(about)
         val scroll = ScrollView(this).apply {
@@ -691,31 +676,54 @@ class MainActivity : Activity() {
         renderSetup()
     }
 
-    private fun assistantSelected(): Boolean = try {
-        getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_ASSISTANT) == true ||
-            android.service.voice.VoiceInteractionService.isActiveService(this,
-                android.content.ComponentName(this, FridayAssistantService::class.java))
+    private var nextAssistantRoute = 0
+
+    private fun assistantRoleHeld(): Boolean = try {
+        getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_ASSISTANT) == true
     } catch (_: RuntimeException) { false }
+
+    private fun assistantSelected(): Boolean = try {
+        android.service.voice.VoiceInteractionService.isActiveService(this,
+            android.content.ComponentName(this, FridayAssistantService::class.java))
+    } catch (_: RuntimeException) { false }
+
+    private fun trustedSystemIntent(intent: Intent): Intent? {
+        val info = packageManager.resolveActivity(intent,
+            PackageManager.MATCH_DEFAULT_ONLY or PackageManager.MATCH_SYSTEM_ONLY)?.activityInfo ?: return null
+        val flags = info.applicationInfo.flags
+        if ((flags and (android.content.pm.ApplicationInfo.FLAG_SYSTEM or android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) == 0 ||
+            !info.exported || info.packageName == "android") return null
+        return Intent(intent).setComponent(android.content.ComponentName(info.packageName, info.name))
+    }
 
     private fun requestAssistantRole() {
         if (!canUseFriday()) return
-        try {
-            val roles = getSystemService(RoleManager::class.java)
-            if (assistantSelected()) {
-                status.text = "Friday is your default assistant"; renderSetup(); return
-            }
-            // On the owner's ColorOS device the role request returned without showing selection.
-            // Open the public Default apps screen; OEMs decide whether a deeper page is exposed.
-            if (android.os.Build.MANUFACTURER.equals("OPPO", true) ||
-                android.os.Build.MANUFACTURER.equals("OnePlus", true) ||
-                setupPrefs.getBoolean("assistant-role-returned", false) ||
-                roles?.isRoleAvailable(RoleManager.ROLE_ASSISTANT) != true) {
-                openSystemSettings(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
-            } else {
-                setupPrefs.edit().putBoolean("assistant-role-returned", true).apply()
-                startActivityForResult(roles.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT), 301)
-            }
-        } catch (_: RuntimeException) { openSystemSettings(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS) }
+        if (assistantSelected()) {
+            nextAssistantRoute = 0
+            status.text = "Friday is your active assistant"
+            renderSetup()
+            return
+        }
+        val routes: List<() -> Intent?> = listOf(
+            { val roles = getSystemService(RoleManager::class.java)
+              if (roles?.isRoleAvailable(RoleManager.ROLE_ASSISTANT) == true)
+                  roles.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT) else null },
+            { Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS) },
+            { Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS) }
+        )
+        while (nextAssistantRoute < routes.size) {
+            val index = nextAssistantRoute++
+            try {
+                val intent = routes[index]() ?: continue
+                val resolved = trustedSystemIntent(intent) ?: continue
+                startActivityForResult(resolved, 301)
+                return
+            } catch (_: RuntimeException) { /* Try the next public route. */ }
+        }
+        nextAssistantRoute = 0
+        status.text = "Open Android Settings → Apps → Default apps → Digital assistant app, choose Friday, then return."
+        android.app.AlertDialog.Builder(this).setTitle("Choose your assistant")
+            .setMessage(status.text).setPositiveButton("OK", null).show()
     }
 
     private fun openSystemSettings(action: String, packageSpecific: Boolean = false) {
@@ -723,7 +731,8 @@ class MainActivity : Activity() {
         try {
             val intent = Intent(action)
             if (packageSpecific) intent.data = Uri.parse("package:$packageName")
-            startActivity(intent)
+            val resolved = trustedSystemIntent(intent) ?: throw android.content.ActivityNotFoundException()
+            startActivity(resolved)
         } catch (_: RuntimeException) { status.text = "This settings screen is unavailable on this device." }
     }
 
@@ -736,9 +745,10 @@ class MainActivity : Activity() {
         if (!canUseFriday()) return
         if (mediaAccessGranted()) { status.text = "Media access already granted"; renderSetup(); return }
         try {
-            startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+            val intent = Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
                 .putExtra(android.provider.Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
-                    android.content.ComponentName(this, FridayMediaSessionAccess::class.java).flattenToString()))
+                    android.content.ComponentName(this, FridayMediaSessionAccess::class.java).flattenToString())
+            startActivity(trustedSystemIntent(intent) ?: throw android.content.ActivityNotFoundException())
         } catch (_: RuntimeException) { openSystemSettings(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) }
     }
 
@@ -772,7 +782,7 @@ class MainActivity : Activity() {
         when (step) {
             0 -> { title = "Prepare offline models"; body = "Friday verifies the included speech models. No internet is needed. Existing models are kept."; action = if (importing) "Preparing…" else "Prepare models"; run = { if (bootstrapAvailable) provisionBundledModels() else choosePack(201) } }
             1 -> { title = "Allow microphone"; body = "Friday needs the microphone to hear your commands and train Hey Friday. Audio stays on this device."; action = "Allow microphone"; run = { requestFor(109, Manifest.permission.RECORD_AUDIO) } }
-            2 -> { title = "Default assistant"; body = "Open Default apps, then Digital assistant app, and select Friday. Return within one minute to continue without another fingerprint."; action = "Choose Friday"; run = { requestAssistantRole() } }
+            2 -> { title = "Default assistant"; body = "Choose Friday as your digital assistant. If the Android screen does not offer a choice, return here and try the next supported settings route."; action = "Choose Friday"; run = { requestAssistantRole() } }
             3 -> { title = "Enable notifications"; body = "Notifications show background wake status and deliver timer and reminder alerts."; action = "Allow notifications"; run = { requestFor(109, Manifest.permission.POST_NOTIFICATIONS) } }
             4 -> { title = "Teach Hey Friday"; body = "Tap Start once. Say each phrase when Ready appears, with a short pause between phrases. You can see what the speech model heard. 20 practice and 10 validation trials calibrate wake sensitivity; no audio or transcript is saved."; action = "Start voice training"; run = { beginVoiceTraining() } }
             5 -> { title = "Accurate timer alerts"; body = "Allow exact alarms if you want precise timer and reminder alerts. You can skip this."; action = "Open alarm permissions"; run = { openSystemSettings(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, true) } }
@@ -871,7 +881,6 @@ class MainActivity : Activity() {
 
     private fun renderAccess() {
         val show = canUseFriday()
-        locked.visibility = if (show) View.GONE else View.VISIBLE
         content.visibility = if (show) View.VISIBLE else View.GONE
         about.visibility = View.GONE
         if (show) {
@@ -894,7 +903,11 @@ class MainActivity : Activity() {
             return
         }
         if (requestCode == 301) {
-            roleNotice = if (assistantSelected()) "Friday is your default assistant" else "Assistant not selected. Retry or continue without it."
+            roleNotice = when {
+                assistantSelected() -> { nextAssistantRoute = 0; "Friday is your active assistant" }
+                assistantRoleHeld() -> "Assistant role granted, but Friday’s voice service is not active. Try the next settings route."
+                else -> "Assistant not selected. Try the next supported settings route."
+            }
             if (canUseFriday()) { status.text = roleNotice; roleNotice = null; renderSetup() }
             return
         }
@@ -1017,52 +1030,8 @@ class MainActivity : Activity() {
         }, "friday-model-import").start()
     }
 
-    private fun canUseFriday() = visible && access.unlocked &&
-        getSystemService(KeyguardManager::class.java)?.isDeviceLocked == false
-
-    private fun unlock() {
-        if (!visible || getSystemService(KeyguardManager::class.java)?.isDeviceLocked != false) return
-        val manager = getSystemService(BiometricManager::class.java)
-        when (manager?.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)) {
-            BiometricManager.BIOMETRIC_SUCCESS -> Unit
-            BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED -> {
-                lockStatus.text = "Enroll a strong biometric in Android Settings to unlock Friday."
-                return
-            }
-            else -> {
-                lockStatus.text = "Strong biometrics are unavailable. Check Android Settings and try again."
-                return
-            }
-        }
-        val attempt = access.begin() ?: return
-        val cancellation = CancellationSignal()
-        promptCancellation = cancellation
-        val prompt = BiometricPrompt.Builder(this)
-            .setTitle("Unlock Friday")
-            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-            .setNegativeButton("Cancel", mainExecutor) { _, _ ->
-                if (access.finish(attempt, false)) lockStatus.text = "Unlock cancelled."
-            }
-            .build()
-        prompt.authenticate(cancellation, mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                val safe = visible && getSystemService(KeyguardManager::class.java)?.isDeviceLocked == false
-                if (access.finish(attempt, safe)) {
-                    promptCancellation = null
-                    renderAccess()
-                    communications.onUnlocked()
-                    practiceTransfer.unlocked()
-                }
-            }
-
-            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                if (access.finish(attempt, false)) {
-                    promptCancellation = null
-                    lockStatus.text = errString
-                }
-            }
-        })
-    }
+    private fun canUseFriday() = ForegroundAccess.allowed(visible,
+        getSystemService(KeyguardManager::class.java)?.isDeviceLocked)
 
     private fun suspendCapture(message: String) {
         acousticCalibration.cancel()
@@ -1086,7 +1055,6 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         unregisterReceiver(screenOffReceiver)
-        access.lock()
         feedback.close()
         power.stopListening(powerListener)
         getSystemService(PowerManager::class.java)?.removeThermalStatusListener(thermalListener)
@@ -1096,11 +1064,14 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         visible = true
-        access.foreground(SystemClock.elapsedRealtime(), getSystemService(KeyguardManager::class.java)?.isDeviceLocked == false)
         feedback.prepare()
         timers.resume()
         powerChanged()
         renderAccess()
+        if (canUseFriday()) {
+            communications.resumePendingSelection()
+            practiceTransfer.resumePendingTransfer()
+        }
     }
 
     private fun showCard(phase: CardPhase, detail: String, dismiss: Boolean = false) {
@@ -1131,15 +1102,11 @@ class MainActivity : Activity() {
         communications.pause()
         hideConfirmation()
         visible = false
-        access.background(SystemClock.elapsedRealtime())
         enrollment = null
-        promptCancellation?.cancel()
-        promptCancellation = null
         noticeDialog?.dismiss()
         noticeDialog = null
         gate.disable(StopReason.LIFECYCLE)
-        status.text = "Ready when unlocked"
-        lockStatus.text = "Unlock Friday to continue securely."
+        status.text = "Ready when Friday is in the foreground"
         renderAccess()
         super.onPause()
     }

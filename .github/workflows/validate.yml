@@ -12,8 +12,20 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      release_ready: ${{ steps.release_policy.outputs.ready }}
     steps:
       - uses: actions/checkout@v4
+      - name: Check checkpoint publication policy
+        id: release_policy
+        run: |
+          set -euo pipefail
+          source release.properties
+          case "${RELEASE_READY:-1}" in
+            0) echo "ready=false" >> "$GITHUB_OUTPUT" ;;
+            1) echo "ready=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "Invalid RELEASE_READY"; exit 1 ;;
+          esac
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -115,7 +127,7 @@ jobs:
           name: test-report
           path: app/build/test-results/testDebugUnitTest/
   publish:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && needs.validate.outputs.release_ready == 'true'
     needs: validate
     runs-on: ubuntu-latest
     timeout-minutes: 10

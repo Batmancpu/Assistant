@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/release-env.sh
+test "${RELEASE_READY:-1}" = 1 || { echo 'Checkpoint publication prohibited'; exit 1; }
 out="$PWD/build/release"
 apk="$out/$APK_NAME"
 files=("$APK_NAME" eigen-5.0.1.tar.gz SHA256SUMS.txt BUILD-PROVENANCE.txt)

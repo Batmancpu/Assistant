@@ -1,6 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
-    <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
@@ -11,6 +10,14 @@
     <uses-permission android:name="android.permission.WRITE_SETTINGS"/>
     <queries>
         <package android:name="com.android.settings"/>
+        <intent><action android:name="android.app.role.action.REQUEST_ROLE"/></intent>
+        <intent><action android:name="android.settings.VOICE_INPUT_SETTINGS"/></intent>
+        <intent><action android:name="android.settings.MANAGE_DEFAULT_APPS_SETTINGS"/></intent>
+        <intent><action android:name="android.settings.APPLICATION_DETAILS_SETTINGS"/><data android:scheme="package"/></intent>
+        <intent><action android:name="android.settings.REQUEST_SCHEDULE_EXACT_ALARM"/><data android:scheme="package"/></intent>
+        <intent><action android:name="android.settings.action.MANAGE_WRITE_SETTINGS"/><data android:scheme="package"/></intent>
+        <intent><action android:name="android.settings.NOTIFICATION_LISTENER_DETAIL_SETTINGS"/></intent>
+        <intent><action android:name="android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"/></intent>
         <intent>
             <action android:name="android.intent.action.MAIN"/>
             <category android:name="android.intent.category.LAUNCHER"/>

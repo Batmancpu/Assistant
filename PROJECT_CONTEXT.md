@@ -2,7 +2,13 @@
 
 Last verified: 2026-12-04 (v0.0.24 signed live training and bounded hands-free trial release). This file is the durable operational memory, not a substitute for checking live source. Read AGENTS.md, this entire file, docs/ENGINEERING.md and docs/MODELS.md first. Owner's newer explicit instructions supersede old proposals; source, exact-SHA CI, APK evidence and physical results supersede historical claims. Do not expose private owner information, raw conversation, audio, transcripts, passwords or signing credentials in this public repository.
 
-## ACTIVE OWNER DIRECTIVE — FRIDAY MASTER-20261203 (supersedes older plans)
+## ACTIVE OWNER DIRECTIVE — OPEN-SOURCE REPAIR (2026-12-04)
+
+Owner GO expressly authorizes permanent removal of Friday app authentication, superseding all historical requirements below. Read [active repair contract](docs/FRIDAY_OPEN_SOURCE_REPAIR.md) and [partial source audit](docs/OPEN_SOURCE_IMPLEMENTATION_AUDIT.md). Preserve keyguard, encrypted keys and storage, communications confirmations, private IPC, hard OFF, model/asset integrity and all release gates.
+
+Baseline main 235094424b632d316eb316aff355d9971ad14e9f; v0.0.24 source 20da2b9c42c4817934b56c0f1e74595dc0d80e81; successful run 47270427442; APK 78,857,683 bytes. Partial A: remove biometric gate, introduce foreground/device-lock guard, ordered resolved public assistant routing, adjust manifest/allowlist; central registry, remaining docs audit, upstream research, UI, audio, command and physical validation remain. Existing encrypted stores untouched. RELEASE_READY=0 prevents intermediate publication without weakening existing signing/model/privacy gates. CI pending; no device results. Do not enable publication or bump version until integrated A–E gates pass.
+
+## HISTORICAL OWNER DIRECTIVE — FRIDAY MASTER-20261203 (superseded where conflicting)
 
 **Read [docs/FRIDAY_MASTER_IMPLEMENTATION.md](docs/FRIDAY_MASTER_IMPLEMENTATION.md) in full before doing any implementation.** Owner authorization GO for all twelve sequential batches; B1 already delivered, start B2 after checking live main, releases and workflow state. No repeated approvals for routine implementation/testing/repair/publication, but actual permissions and physical tests remain owner-only; no unsafe bypass. Codex may work through all eligible batches in one assignment, with a normal signed Release and documented verified checkpoint for each runtime batch. One writer on main, optional independent read-only second-agent review. Directly poll exact-SHA workflow/jobs, repair/rerun failures until success while execution environment permits; record exact resume state if blocked. No unattended work claims or arbitrary waiting. Every release normal non-draft/non-prerelease, actual APK and verified asset for Obtainium; no prereleases or artifact-only delivery.
 

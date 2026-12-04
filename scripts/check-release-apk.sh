@@ -4,7 +4,7 @@ source scripts/release-env.sh
 apk="$1"
 permissions="$("$ANDROID_TOOLS/aapt" dump permissions "$apk")"
 actual="$(sed -nE "s/^uses-permission[^:]*: name='([^']+)'.*/\1/p" <<< "$permissions" | sort)"
-expected=$'android.permission.FOREGROUND_SERVICE\nandroid.permission.FOREGROUND_SERVICE_MICROPHONE\nandroid.permission.MODIFY_AUDIO_SETTINGS\nandroid.permission.POST_NOTIFICATIONS\nandroid.permission.RECEIVE_BOOT_COMPLETED\nandroid.permission.RECORD_AUDIO\nandroid.permission.SCHEDULE_EXACT_ALARM\nandroid.permission.USE_BIOMETRIC\nandroid.permission.WRITE_SETTINGS\ncom.android.alarm.permission.SET_ALARM'
+expected=$'android.permission.FOREGROUND_SERVICE\nandroid.permission.FOREGROUND_SERVICE_MICROPHONE\nandroid.permission.MODIFY_AUDIO_SETTINGS\nandroid.permission.POST_NOTIFICATIONS\nandroid.permission.RECEIVE_BOOT_COMPLETED\nandroid.permission.RECORD_AUDIO\nandroid.permission.SCHEDULE_EXACT_ALARM\nandroid.permission.WRITE_SETTINGS\ncom.android.alarm.permission.SET_ALARM'
 test "$actual" = "$expected" || { printf 'Unexpected permission set\n%s\n' "$permissions"; exit 1; }
 badging="$("$ANDROID_TOOLS/aapt" dump badging "$apk")"
 grep -F "package: name='$PACKAGE_ID' versionCode='$VERSION_CODE' versionName='$VERSION_NAME'" <<< "$badging"

@@ -6,7 +6,7 @@ import android.util.AtomicFile
 import java.io.File
 
 /** Optional content-free lifecycle information written only on state changes. */
-internal class WakeRuntimeReport(context: Context) {
+internal class WakeRuntimeReport(private val context: Context) {
     private val file = AtomicFile(File(context.noBackupFilesDir, "wake-runtime.txt"))
     var detections = 0
     var previews = 0
@@ -17,6 +17,7 @@ internal class WakeRuntimeReport(context: Context) {
     var actionRequests = 0L
 
     fun write(state: WakeTrialState) {
+        FridayTrace.event(context, TraceSource.WAKE, TraceEvent.WAKE_STATE, state.ordinal.toLong(), detections.toLong(), previews.toLong(), discontinuities.toLong(), estimatedQueueMillis, frames, nonQuietFrames, actionRequests)
         val fields = """${state.name}
 ${SystemClock.elapsedRealtime()}
 $detections

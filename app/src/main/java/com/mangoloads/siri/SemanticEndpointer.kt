@@ -31,6 +31,16 @@ internal class SemanticEndpointer {
         return candidate?.takeIf { it == NativeCommandParser.parse(normalized) }
     }
 
+    /** Diagnostic decision only: no transcript or command payload. */
+    fun traceValues(nativeEndpoint: Boolean): LongArray = longArrayOf(
+        nativeEndpoint.bit(), quietMillis.toLong(), stableMillis.toLong(), partial.isNotBlank().bit(),
+        (candidate != null).bit(), when {
+            !nativeEndpoint -> 0L
+            stableMillis < 100 -> 1L
+            mayFinish(true) -> 4L
+            candidate == null -> 2L
+            else -> 3L
+        })
     fun mayFinish(nativeEndpoint: Boolean): Boolean {
         if (!nativeEndpoint || stableMillis < 100) return false
         val minimum = when (candidate) {

@@ -4,23 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LiveSetupAndWakeTrialTest {
-    @Test fun biometricGraceExpiresAndNeverSurvivesDeviceLock() {
-        val access = AppAccess()
-        assertTrue(access.finish(access.begin()!!, true))
-        access.background(1_000)
-        access.foreground(60_999, true)
-        assertTrue(access.unlocked)
-        access.background(61_000)
-        access.foreground(121_000, true)
-        assertFalse(access.unlocked)
-        assertTrue(access.finish(access.begin()!!, true))
-        access.background(130_000)
-        access.foreground(130_001, false)
-        assertFalse(access.unlocked)
-        val pending = access.begin()!!
-        access.background(140_000)
-        assertFalse(access.finish(pending, true))
-        assertFalse(access.unlocked)
+    @Test fun foregroundAccessRejectsDeviceLockAndNeverRequiresAppAuthentication() {
+        assertTrue(ForegroundAccess.allowed(true, false))
+        // Leaving for Android settings suspends all foreground operations.
+        assertFalse(ForegroundAccess.allowed(false, false))
+        // Returning on an unlocked device needs no credential or grace timer.
+        assertTrue(ForegroundAccess.allowed(true, false))
+        assertFalse(ForegroundAccess.allowed(true, true))
+        assertFalse(ForegroundAccess.allowed(true, null))
+        assertFalse(ForegroundAccess.allowed(false, true))
+        assertTrue(ForegroundAccess.allowed(true, false))
     }
 
     @Test fun liveTrainingSeparatesWakeMissFromCollectedPhraseAndChecksNegatives() {

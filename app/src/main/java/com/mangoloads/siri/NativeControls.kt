@@ -13,7 +13,7 @@ import java.util.Locale
 internal class NativeControls(private val activity: Activity) {
     fun request(command: NativeCommand): String {
         val target = when (command) {
-            is NativeCommand.Communication -> null
+            is NativeCommand.Communication, is NativeCommand.Cancel, is NativeCommand.Calculation -> null
             is NativeCommand.Launch -> resolveLauncher(command.app)
             is NativeCommand.OpenSettings -> Intent(when (command.destination) {
                 SettingsPage.MAIN -> Settings.ACTION_SETTINGS

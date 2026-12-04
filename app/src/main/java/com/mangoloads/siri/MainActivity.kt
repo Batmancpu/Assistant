@@ -665,6 +665,7 @@ class MainActivity : Activity() {
         Thread({
             var mic: AudioRecord? = null
             var speech: StreamingAsr? = null
+            val endpointer = SemanticEndpointer()
             var keyword: KeywordDetector? = null
             val wakeHistory = if (wakeTest) PcmRing(16_000) else null
             val replay = if (wakeTest) FloatArray(16_000) else null
@@ -775,7 +776,10 @@ class MainActivity : Activity() {
                     } else {
                         engine.accept(samples)
                     }
-                    val ended = engine.endpoint()
+                    endpointer.frame(frameLevel)
+                    val nativeEndpoint = engine.endpoint()
+                    if (captured % 1600L == 0L) endpointer.prepare(engine.text(), 100)
+                    val ended = endpointer.mayFinish(nativeEndpoint)
                     decodeNs += SystemClock.elapsedRealtimeNanos() - start
                     pcm.fill(0); samples.fill(0f); filled = 0
                     if (ended && SystemClock.elapsedRealtime() < deadline && gate.finalizing(t)) {
@@ -848,7 +852,13 @@ class MainActivity : Activity() {
                                 gate.current(t) -> {
                                     val result = preview
                                     val instruction = result?.instruction
-                                    if (practice == null && !wakeTest && result != null && instruction != null) {
+                                    if (instruction is NativeCommand.Cancel) {
+                                        communications.clear()
+                                        hideConfirmation()
+                                        showCard(CardPhase.RESULT, "Cancelled", dismiss = true)
+                                    } else if (instruction is NativeCommand.Calculation) {
+                                        showCard(CardPhase.RESULT, instruction.label, dismiss = true)
+                                    } else if (practice == null && !wakeTest && result != null && instruction != null) {
                                         showCard(CardPhase.CONFIRMATION, "")
                                         confirmation.offer(result, SystemClock.elapsedRealtime())
                                         confirmationButton.text = instruction.label

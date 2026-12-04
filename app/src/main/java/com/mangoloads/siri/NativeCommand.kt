@@ -4,6 +4,10 @@ import java.util.Locale
 
 sealed interface NativeCommand {
     val label: String
+    data object Cancel : NativeCommand { override val label = "Cancel" }
+    data class Calculation(val expression: String, val result: String) : NativeCommand {
+        override val label = "$expression = $result"
+    }
     data class Communication(val channel: CommunicationChannel) : NativeCommand {
         override val label = "Choose recipient · ${channel.label}"
     }
@@ -38,6 +42,7 @@ internal object NativeCommandParser {
         if (raw.length > 120) return null
         val text = raw.lowercase(Locale.ROOT).trim().trimEnd('.', '!', '?').replace(Regex("\\s+"), " ")
         when (text) {
+            "cancel", "cancel that", "never mind", "stop" -> return NativeCommand.Cancel
             "prepare a call" -> return NativeCommand.Communication(CommunicationChannel.DIAL)
             "prepare a text" -> return NativeCommand.Communication(CommunicationChannel.SMS)
             "prepare a whatsapp message" -> return NativeCommand.Communication(CommunicationChannel.WHATSAPP)
@@ -48,16 +53,13 @@ internal object NativeCommandParser {
             "open bluetooth settings" -> return NativeCommand.OpenSettings(SettingsPage.BLUETOOTH)
             "whatsapp", "files", "phone" -> return NativeCommand.Launch(text)
         }
-        timer.matchEntire(text)?.let {
-            val amount = number(it.groupValues[1]) ?: return null
-            val multiplier = when (it.groupValues[2]) {
-                "second" -> 1
-                "minute" -> 60
-                else -> 3600
-            }
-            val seconds = amount * multiplier
-            return if (seconds in 1..3600) NativeCommand.Timer(seconds) else null
+        val correction = text.split(Regex(",? actually,? "), limit = 3)
+        if (correction.size > 1) {
+            if (correction.size != 2 || parseTimer(correction[0]) == null) return null
+            return parseTimer("set a timer for " + correction[1].removePrefix("make it "))
         }
+        parseTimer(text)?.let { return it }
+        OfflineMath.evaluate(text)?.let { return NativeCommand.Calculation(it.expression, it.result) }
         alarm.matchEntire(text)?.let {
             val hour = number(it.groupValues[1]) ?: return null
             val minute = it.groupValues[2].takeIf(String::isNotEmpty)?.let(::number)
@@ -68,6 +70,17 @@ internal object NativeCommandParser {
         val app = launch.matchEntire(text)?.groupValues?.get(1) ?: return null
         if (app.split(' ').any { it in compoundWords }) return null
         return NativeCommand.Launch(app)
+    }
+
+    private fun parseTimer(text: String): NativeCommand.Timer? {
+        val match = timer.matchEntire(text) ?: return null
+        val amount = number(match.groupValues[1]) ?: return null
+        val multiplier = when (match.groupValues[2]) {
+            "second" -> 1
+            "minute" -> 60
+            else -> 3600
+        }
+        return (amount * multiplier).takeIf { it in 1..3600 }?.let { NativeCommand.Timer(it) }
     }
 
     private fun number(raw: String): Int? {

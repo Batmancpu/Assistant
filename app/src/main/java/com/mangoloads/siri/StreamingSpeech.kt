@@ -18,7 +18,7 @@ class StreamingSpeech(model: File) : StreamingAsr {
         ),
         enableEndpoint = true, decodingMethod = "greedy_search"
     ))
-    private val stream = try { recognizer.createStream() } catch (t: Throwable) {
+    private var stream = try { recognizer.createStream() } catch (t: Throwable) {
         recognizer.release(); throw t
     }
     private var closed = false
@@ -29,6 +29,13 @@ class StreamingSpeech(model: File) : StreamingAsr {
     }
     override fun text(): String { check(!closed); return recognizer.getResult(stream).text.trim() }
     override fun endpoint(): Boolean { check(!closed); return recognizer.isEndpoint(stream) }
+    /** Fresh utterance stream, same loaded recognizer; no second model initialization. */
+    fun nextUtterance() {
+        check(!closed)
+        val next = recognizer.createStream()
+        stream.release()
+        stream = next
+    }
     override fun close() {
         if (closed) return
         closed = true

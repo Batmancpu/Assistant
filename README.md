@@ -4,6 +4,6 @@ Friday by Mangaloads is an offline English voice assistant in development for Op
 
 Install the [latest signed APK](https://github.com/Batmancpu/Assistant/releases/latest) or add `https://github.com/Batmancpu/Assistant` to Obtainium. Friday uses `com.mangoloads.siri`. The old `com.mangoloads.assistant` benchmark is a separate install and has no automatic data migration.
 
-Import the [ASR pack](https://github.com/Batmancpu/Assistant/releases/tag/v0.0.3) once. The [optional foreground wake pack](https://github.com/Batmancpu/Assistant/releases/tag/v0.0.5) is separate. In Friday, unlock, choose the ZIP, then tap Install selected model pack. Compatible updates reuse the models and local practice profile.
+The initial APK includes ASR and Hey Friday weights. Friday verifies and copies them automatically on first launch. No separate model import is needed. Compatible updates reuse installed models and local practice data.
 
 See [the master directive](docs/FRIDAY_MASTER_IMPLEMENTATION.md), [engineering](docs/ENGINEERING.md) and [model provenance](docs/MODELS.md).

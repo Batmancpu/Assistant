@@ -63,6 +63,8 @@ class MainActivity : Activity() {
     private lateinit var enrollmentButton: Button
     private var enrollment: WakeEnrollment? = null
     private var importing = false
+    private var bootstrapAvailable = false
+    private var bootstrapStatus: String? = null
     private lateinit var modelButton: Button
     private lateinit var confirmationButton: Button
     private lateinit var interactionCard: FridayCard
@@ -100,6 +102,7 @@ class MainActivity : Activity() {
     private fun permitted() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        bootstrapAvailable = assets.list("bootstrap")?.toSet()?.containsAll(listOf("asr.zip", "kws.zip")) == true
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val pages = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         fun page() = LinearLayout(this).apply {
@@ -145,7 +148,7 @@ class MainActivity : Activity() {
                 if (!canUseFriday() || !power.enabled || thermallyLimited || importing || workerActive || vault.installed() != null) return@setOnClickListener
                 val selected = pickedPack
                 if (selected == null) {
-                    choosePack(201)
+                    if (bootstrapAvailable) provisionBundledModels() else choosePack(201)
                 } else {
                     importModel(selected)
                 }
@@ -167,6 +170,7 @@ class MainActivity : Activity() {
                             val wakeRemoved = wakeVault.reset()
                             status.text = if (asrRemoved && wakeRemoved) "Choose the ASR model pack to continue" else "Could not remove all model files"
                             renderModel()
+                            if (bootstrapAvailable) provisionBundledModels()
                         }
                     }.create()
                 noticeDialog = dialog
@@ -179,7 +183,8 @@ class MainActivity : Activity() {
                 if (!canUseFriday() || importing || workerActive) return@setOnClickListener
                 val selected = pickedWakePack
                 if (wakeVault.installed() == null) {
-                    if (selected == null) choosePack(202) else importModel(selected, wake = true)
+                    if (bootstrapAvailable) provisionBundledModels()
+                    else if (selected == null) choosePack(202) else importModel(selected, wake = true)
                 } else if (permitted()) {
                     start(wakeTest = true, drill = enrollment)
                 } else {
@@ -389,6 +394,7 @@ class MainActivity : Activity() {
         power.listen(powerListener)
         getSystemService(PowerManager::class.java)?.addThermalStatusListener(mainExecutor, thermalListener)
         renderAccess()
+        provisionBundledModels()
     }
 
     private var noticeDialog: android.app.AlertDialog? = null
@@ -400,7 +406,10 @@ class MainActivity : Activity() {
         locked.visibility = if (access.unlocked) View.GONE else View.VISIBLE
         content.visibility = if (access.unlocked) View.VISIBLE else View.GONE
         about.visibility = View.GONE
-        if (access.unlocked) renderModel()
+        if (access.unlocked) {
+            bootstrapStatus?.let { status.text = it }
+            renderModel()
+        }
     }
 
     @Deprecated("Platform Activity callback")
@@ -435,7 +444,8 @@ class MainActivity : Activity() {
         modelButton.visibility = if (ready) View.GONE else View.VISIBLE
         modelButton.isEnabled = enabled && !importing
         modelButton.text = when {
-            importing -> "Checking model pack…"
+            importing -> "Preparing offline models…"
+            bootstrapAvailable -> "Retry offline model setup"
             pickedPack != null -> "Install selected model pack"
             else -> "Choose offline model pack"
         }
@@ -443,6 +453,7 @@ class MainActivity : Activity() {
         wakeButton.isEnabled = enabled && !importing && !workerActive
         wakeButton.text = when {
             wakeVault.installed() != null -> "Test ${WakeConfig.PHRASE}"
+            bootstrapAvailable -> "Retry offline wake model setup"
             pickedWakePack != null -> "Install selected wake pack"
             else -> "Choose offline wake pack"
         }
@@ -452,6 +463,35 @@ class MainActivity : Activity() {
         practiceButton.isEnabled = enabled && ready && !workerActive && !importing
         cameraActivation.setAvailable(enabled && ready && !importing && !workerActive)
         if (!workerActive) button.isEnabled = enabled && ready && !importing
+    }
+
+    private fun provisionBundledModels() {
+        if (!bootstrapAvailable || importing || workerActive) return
+        if (vault.installed() != null && wakeVault.installed() != null) return
+        importing = true
+        bootstrapStatus = "Preparing offline models…"
+        if (canUseFriday()) {
+            status.text = bootstrapStatus
+            renderModel()
+        }
+        Thread({
+            val message = try {
+                // Only validates and copies public model bytes. No microphone, JNI or personal data.
+                if (vault.installed() == null) assets.open("bootstrap/asr.zip").use { vault.install(it) {} }
+                if (wakeVault.installed() == null) assets.open("bootstrap/kws.zip").use { wakeVault.install(it) {} }
+                "Offline models ready"
+            } catch (_: Exception) {
+                "Offline setup could not finish. Free storage and retry."
+            }
+            runOnUiThread {
+                importing = false
+                bootstrapStatus = message
+                if (!isDestroyed && canUseFriday()) {
+                    status.text = message
+                    renderModel()
+                }
+            }
+        }, "friday-offline-bootstrap").start()
     }
 
     private fun importModel(uri: Uri, wake: Boolean = false) {

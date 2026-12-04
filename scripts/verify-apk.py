@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import sys, zipfile, hashlib
+import sys, zipfile, hashlib, io, os
 expected_model={
     "encoder.onnx":"3810755ce7c3ab26b42a8bcf39d191308fa27fb0f53358823ba46141d03b7eb3",
     "decoder.onnx":"21e2a2acd961b3ac72f55be2f10f1a285e1b0b0ba010d7c0b6eab141411b163c",
@@ -25,4 +25,21 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     for name in notices:
         assert len(z.read("assets/licenses/"+name))>0, name
     assert "https://github.com/Batmancpu/Assistant/releases/tag/v0.0.1" in z.read("assets/licenses/NOTICE.md").decode()
-    print("Verified ARM64 native libraries, thin-mode descriptor and ASR pins and required license assets:",len(notices))
+    packaged = {name for name in names if name.startswith("assets/bootstrap/") and not name.endswith("/")}
+    bootstrap = os.environ.get("BOOTSTRAP_MODELS", "0")
+    assert bootstrap in {"0", "1"}, bootstrap
+    expected_packs = {
+        "asr": ("08aee01cb718290dabacab6c3bc9de02c31d6538bc5b7462f870bfd760bc8e00", "model.properties"),
+        "kws": ("e72f544f332cea68961293a2bd161c77098ae51d4a1703c630ab95736b537bf5", "kws.properties"),
+    }
+    assert packaged == ({f"assets/bootstrap/{kind}.zip" for kind in expected_packs} if bootstrap == "1" else set())
+    if bootstrap == "1":
+        for kind, (digest, descriptor) in expected_packs.items():
+            payload = z.read(f"assets/bootstrap/{kind}.zip")
+            assert hashlib.sha256(payload).hexdigest() == digest, kind
+            with zipfile.ZipFile(io.BytesIO(payload)) as pack:
+                assert pack.testzip() is None
+                assert pack.read("model.properties") == z.read(f"assets/{descriptor}"), kind
+                if kind == "kws":
+                    assert pack.read("keywords.txt") == z.read("assets/kws-keywords.txt")
+    print("Verified ARM64, pinned model declarations, bundled model policy and notices:", len(notices))

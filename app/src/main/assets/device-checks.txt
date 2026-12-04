@@ -1,9 +1,12 @@
-Install the latest signed Friday APK with Obtainium. Friday is com.mangoloads.siri. Leave airplane mode on for first launch and confirm ASR and Hey Friday models finish preparing with no file picker. Test retry after low storage or interruption. Verify compatible updates keep the models, encrypted drills and reminders.
+Friday owner acceptance — v0.0.25
+Update in place through Obtainium; do not uninstall or clear data. Both models are bundled. With airplane mode on, open Friday, check Offline models ready, and confirm there is no fingerprint screen. Previously granted permissions and compatible data should be retained.
 
-Open Friday on an unlocked Android device, then check manual recognition, contextual timer edits, reminder delivery, native settings and audio control, and encrypted practice export/import. Try unknown or compound commands and confirm they do not request actions.
+1. Default assistant: follow the supported settings route; if it returns without selecting Friday, retry the next route. Verify Friday is selected and the voice service is active. Return from settings without app authentication.
+2. Live Hey Friday check: tap Start once, wait for Ready, say Hey Friday ten times with a short pause between attempts. Compare actual transcription, wake hits/misses and microphone activity. Formal calibration is separate (20 practice + 10 validation); it changes sensitivity only with supporting evidence.
+3. Manual test: tap Start listening, wait for Ready, say Set a timer for five minutes. Check Friday timers for exactly one timer. Say Increase the brightness with adaptive brightness off, Modify system settings allowed and brightness below maximum. Check actual display brightness. Try Calculate twelve times fifty.
+4. Native assistant: with Friday selected, invoke Android's configured assistant gesture while awake and unlocked. Wait for Ready, then speak a command. Repeat to check task lifecycle. Native invocation stops an existing wake trial; explicitly enable it again for background testing.
+5. Background trial: enable hands-free timer and brightness, verify the ongoing notification, leave Friday, keep the phone awake and unlocked and say Hey Friday, set a timer for five minutes without a pause. Verify one timer. Repeat brightness. Try unknown, negated and incomplete commands; they must not execute. Device-locked direct action must be rejected. Calls and messages still require physical confirmation.
+6. Turn Friday OFF from Quick Settings; confirm microphone and wake service stop. Verify no automatic restart, including after reboot. Test contention with calls, camera, keyboard dictation and Bluetooth. Recovery after a dead recorder is bounded; a call or mic silencing stops the trial.
+7. Copy privacy-safe diagnostic report after a failure. It contains technical state and counters, not voice audio, spoken text, messages or contacts. Actual latency, false wake rate, PSS, battery and long standby remain physical acceptance tasks.
 
-Start the optional background wake trial and check its notification. With the screen off, say Hey Friday and a command without a pause. Compare near misses and noise. Turn Friday off from Quick Settings. Confirm recording and inference stop and remain off after reboot. Check calls, camera, brrBoard and Bluetooth contention, thermal load, battery and 72-hour survival.
-
-Review a communication without sending. With voice cancellation enabled, say Cancel. A positive speech answer must never approve a communication. Finish any real call or send with a tap in its destination app.
-
-Check camera-area swipes, Fluid Cloud, contrast, reduced motion, command-audio clipping and feedback echo. Copy the content-free diagnostics after a test.
+Use precise timer alerts and notifications for direct timer tests. Brightness changes require Android manual brightness mode. Do not clear existing data to repeat setup; reopen guided setup from Friday settings.

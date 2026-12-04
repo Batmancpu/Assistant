@@ -75,7 +75,8 @@ class MainActivity : Activity() {
     private val timers by lazy { TimerPanel(this, ::canUseFriday) { status.text = it } }
     private val acousticCalibration by lazy {
         AcousticCalibrationPanel(this, { canUseFriday() && power.enabled && !thermallyLimited },
-            { wakeVault.installed()?.takeIf(wakeVault::verify) }, { message -> status.text = message },
+            { wakeVault.installed()?.takeIf(wakeVault::verify) },
+            { vault.installed()?.takeIf(vault::verify) }, { message -> status.text = message },
             { setupTrainingFinished = true; setupPrefs.edit().putBoolean("training-completed", true).apply(); renderSetup() })
     }
     private val hardware by lazy { HardwareActions(this) }
@@ -99,6 +100,18 @@ class MainActivity : Activity() {
     private lateinit var button: Button
     private val gate = AudioGate()
     private val access = AppAccess()
+    private val screenOffReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context, intent: Intent) {
+            if (intent.action != Intent.ACTION_SCREEN_OFF) return
+            access.lock()
+            pendingPermissionAction = 0
+            pendingPermissionAt = 0L
+            promptCancellation?.cancel()
+            promptCancellation = null
+            suspendCapture("Phone locked")
+            renderAccess()
+        }
+    }
     private var promptCancellation: CancellationSignal? = null
     private lateinit var locked: LinearLayout
     private lateinit var lockStatus: TextView
@@ -111,6 +124,11 @@ class MainActivity : Activity() {
     private fun permitted() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        if (!setupPrefs.getBoolean("live-training-v1", false)) {
+            val edit = setupPrefs.edit().putBoolean("live-training-v1", true)
+            if (setupStep >= 4) edit.putInt("step", 4).putBoolean("training-completed", false)
+            edit.apply()
+        }
         bootstrapAvailable = assets.list("bootstrap")?.toSet()?.containsAll(listOf("asr.zip", "kws.zip")) == true
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val pages = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -454,7 +472,7 @@ class MainActivity : Activity() {
             }
         })
         layout.addView(Button(this).apply {
-            text = "Copy diagnostic report"
+            text = "Copy privacy-safe diagnostic report"
             setOnClickListener {
                 if (!canUseFriday()) return@setOnClickListener
                 val s = gate.snapshot()
@@ -462,7 +480,13 @@ class MainActivity : Activity() {
                     "Friday diagnostics", "Friday $buildVersion\nModel provisioned: ${vault.installed() != null}\nMicrophone permission: ${permitted()}\n" + "Engine: sherpa-onnx 2.0.3 / Zipformer 20M INT8\n" +
                     "State: ${s.state}; reason: ${s.reason}; generation: ${s.generation}\n" +
                     "Accepted previews: ${s.accepted}; rejected: ${s.rejected}\n" +
-                    WakeRuntimeReport(this@MainActivity).readSummary() + "\n" + report))
+                    "Wake model provisioned: ${wakeVault.installed() != null}\nDefault assistant: ${assistantSelected()}\n" +
+                    "Notifications: ${checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED}\n" +
+                    "Exact alarms: ${getSystemService(android.app.AlarmManager::class.java)?.canScheduleExactAlarms() == true}\n" +
+                    "Write settings: ${android.provider.Settings.System.canWrite(this)}\nMedia access: ${mediaAccessGranted()}\n" +
+                    "Wake threshold: ${WakeCalibrationStore(this@MainActivity).threshold()}\n" +
+                    "Friday enabled: ${power.enabled}; setup step: $setupStep\n" +
+                    WakeRuntimeReport(this@MainActivity).readSummary() + "\n" + acousticCalibration.diagnostics() + "\n" + report))
             }
         })
         layout.addView(Button(this).apply {
@@ -561,6 +585,7 @@ class MainActivity : Activity() {
         }
         setContentView(scroll)
         scroll.requestApplyInsets()
+        registerReceiver(screenOffReceiver, android.content.IntentFilter(Intent.ACTION_SCREEN_OFF), RECEIVER_NOT_EXPORTED)
         power.listen(powerListener)
         getSystemService(PowerManager::class.java)?.addThermalStatusListener(mainExecutor, thermalListener)
         renderAccess()
@@ -679,7 +704,9 @@ class MainActivity : Activity() {
     }
 
     private fun assistantSelected(): Boolean = try {
-        getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_ASSISTANT) == true
+        getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_ASSISTANT) == true ||
+            android.service.voice.VoiceInteractionService.isActiveService(this,
+                android.content.ComponentName(this, FridayAssistantService::class.java))
     } catch (_: RuntimeException) { false }
 
     private fun requestAssistantRole() {
@@ -689,12 +716,18 @@ class MainActivity : Activity() {
             if (assistantSelected()) {
                 status.text = "Friday is your default assistant"; renderSetup(); return
             }
-            if (roles?.isRoleAvailable(RoleManager.ROLE_ASSISTANT) == true) {
-                startActivityForResult(roles.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT), 301)
+            // On the owner's ColorOS device the role request returned without showing selection.
+            // Open the public Default apps screen; OEMs decide whether a deeper page is exposed.
+            if (android.os.Build.MANUFACTURER.equals("OPPO", true) ||
+                android.os.Build.MANUFACTURER.equals("OnePlus", true) ||
+                setupPrefs.getBoolean("assistant-role-returned", false) ||
+                roles?.isRoleAvailable(RoleManager.ROLE_ASSISTANT) != true) {
+                openSystemSettings(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
             } else {
-                startActivity(Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS))
+                setupPrefs.edit().putBoolean("assistant-role-returned", true).apply()
+                startActivityForResult(roles.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT), 301)
             }
-        } catch (_: RuntimeException) { status.text = "Assistant selection unavailable. Continue or choose it in Android Settings." }
+        } catch (_: RuntimeException) { openSystemSettings(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS) }
     }
 
     private fun openSystemSettings(action: String, packageSpecific: Boolean = false) {
@@ -704,6 +737,21 @@ class MainActivity : Activity() {
             if (packageSpecific) intent.data = Uri.parse("package:$packageName")
             startActivity(intent)
         } catch (_: RuntimeException) { status.text = "This settings screen is unavailable on this device." }
+    }
+
+    private fun mediaAccessGranted(): Boolean = try {
+        getSystemService(android.app.NotificationManager::class.java)?.isNotificationListenerAccessGranted(
+            android.content.ComponentName(this, FridayMediaSessionAccess::class.java)) == true
+    } catch (_: RuntimeException) { false }
+
+    private fun openMediaAccess() {
+        if (!canUseFriday()) return
+        if (mediaAccessGranted()) { status.text = "Media access already granted"; renderSetup(); return }
+        try {
+            startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                    android.content.ComponentName(this, FridayMediaSessionAccess::class.java).flattenToString()))
+        } catch (_: RuntimeException) { openSystemSettings(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) }
     }
 
     private fun renderSetup() {
@@ -717,7 +765,8 @@ class MainActivity : Activity() {
             3.takeIf { checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED },
             4.takeIf { setupTrainingFinished || setupPrefs.getBoolean("training-completed", false) },
             5.takeIf { getSystemService(android.app.AlarmManager::class.java)?.canScheduleExactAlarms() == true },
-            6.takeIf { android.provider.Settings.System.canWrite(this) }
+            6.takeIf { android.provider.Settings.System.canWrite(this) },
+            7.takeIf { mediaAccessGranted() }
         ))
         if (step != setupStep) setupPrefs.edit().putInt("step", step).apply()
         setupPanel.visibility = if (step < 9) View.VISIBLE else View.GONE
@@ -735,12 +784,12 @@ class MainActivity : Activity() {
         when (step) {
             0 -> { title = "Prepare offline models"; body = "Friday verifies the included speech models. No internet is needed. Existing models are kept."; action = if (importing) "Preparing…" else "Prepare models"; run = { if (bootstrapAvailable) provisionBundledModels() else choosePack(201) } }
             1 -> { title = "Allow microphone"; body = "Friday needs the microphone to hear your commands and train Hey Friday. Audio stays on this device."; action = "Allow microphone"; run = { requestFor(109, Manifest.permission.RECORD_AUDIO) } }
-            2 -> { title = "Default assistant"; body = "Choose Friday in Android’s assistant selection. You may need to unlock Friday again when you return. You can also continue without changing your default."; action = "Choose Friday"; run = { requestAssistantRole() } }
+            2 -> { title = "Default assistant"; body = "Open Default apps, then Digital assistant app, and select Friday. Return within one minute to continue without another fingerprint."; action = "Choose Friday"; run = { requestAssistantRole() } }
             3 -> { title = "Enable notifications"; body = "Notifications show background wake status and deliver timer and reminder alerts."; action = "Allow notifications"; run = { requestFor(109, Manifest.permission.POST_NOTIFICATIONS) } }
-            4 -> { title = "Teach Hey Friday"; body = "Complete 20 practice recordings and 10 validation trials. Follow the guided prompts and speak only when recording begins. This calibrates wake sensitivity; it does not retrain the speech model."; action = "Start voice training"; run = { beginVoiceTraining() } }
+            4 -> { title = "Teach Hey Friday"; body = "Tap Start once. Say each phrase when Ready appears, with a short pause between phrases. You can see what the speech model heard. 20 practice and 10 validation trials calibrate wake sensitivity; no audio or transcript is saved."; action = "Start voice training"; run = { beginVoiceTraining() } }
             5 -> { title = "Accurate timer alerts"; body = "Allow exact alarms if you want precise timer and reminder alerts. You can skip this."; action = "Open alarm permissions"; run = { openSystemSettings(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, true) } }
             6 -> { title = "Device settings controls"; body = "Optional: allow Friday to change supported settings such as brightness and rotation."; action = "Allow system settings changes"; run = { openSystemSettings(android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS, true) } }
-            7 -> { title = "Media controls"; body = "Optional media-session access enables supported playback controls. Friday does not read notification text. Return here after selecting Friday, then continue."; action = "Open media access"; setupSkip.text = "Continue"; run = { openSystemSettings(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) } }
+            7 -> { title = "Media controls"; body = "Optional: Android notification-listener access is needed for supported media-session controls. Friday does not inspect notification text. Already granted access is detected automatically."; action = "Open media access"; setupSkip.text = "Continue"; run = { openMediaAccess() } }
             else -> { title = "Ready to try Friday"; body = "Manual commands are available. Background Hey Friday is still a preview-only trial. Start it explicitly if you want to test it."; action = "Start background trial and finish"; run = { nextSetup(); startBackgroundTrial() } }
         }
         setupTitle.text = "Step ${step + 1} of 9 · $title"
@@ -766,6 +815,7 @@ class MainActivity : Activity() {
         if (wakeVault.installed() == null) { status.text = "Wake model not ready"; return }
         if (!permitted()) { requestFor(108, Manifest.permission.RECORD_AUDIO); return }
         hideConfirmation()
+        stopService(Intent(this, BackgroundWakeService::class.java))
         acousticCalibration.begin()
     }
 
@@ -823,10 +873,11 @@ class MainActivity : Activity() {
         get() = packageManager.getPackageInfo(packageName, 0).let { "${it.versionName} (${it.longVersionCode})" }
 
     private fun renderAccess() {
-        locked.visibility = if (access.unlocked) View.GONE else View.VISIBLE
-        content.visibility = if (access.unlocked) View.VISIBLE else View.GONE
+        val show = canUseFriday()
+        locked.visibility = if (show) View.GONE else View.VISIBLE
+        content.visibility = if (show) View.VISIBLE else View.GONE
         about.visibility = View.GONE
-        if (access.unlocked) {
+        if (show) {
             bootstrapStatus?.let { status.text = it }
             roleNotice?.let { status.text = it; roleNotice = null }
             renderModel()
@@ -1037,6 +1088,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        unregisterReceiver(screenOffReceiver)
+        access.lock()
         feedback.close()
         power.stopListening(powerListener)
         getSystemService(PowerManager::class.java)?.removeThermalStatusListener(thermalListener)
@@ -1046,10 +1099,11 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         visible = true
+        access.foreground(SystemClock.elapsedRealtime(), getSystemService(KeyguardManager::class.java)?.isDeviceLocked == false)
         feedback.prepare()
         timers.resume()
         powerChanged()
-        if (canUseFriday()) resumePermissionAction()
+        renderAccess()
     }
 
     private fun showCard(phase: CardPhase, detail: String, dismiss: Boolean = false) {
@@ -1080,7 +1134,7 @@ class MainActivity : Activity() {
         communications.pause()
         hideConfirmation()
         visible = false
-        access.lock()
+        access.background(SystemClock.elapsedRealtime())
         enrollment = null
         promptCancellation?.cancel()
         promptCancellation = null

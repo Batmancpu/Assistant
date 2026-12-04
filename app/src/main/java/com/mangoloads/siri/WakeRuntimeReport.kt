@@ -16,8 +16,15 @@ internal class WakeRuntimeReport(private val context: Context) {
     var nonQuietFrames = 0L
     var actionRequests = 0L
 
+    private var lastTraceState: WakeTrialState? = null
+    private var lastTraceAt = 0L
     fun write(state: WakeTrialState) {
-        FridayTrace.event(context, TraceSource.WAKE, TraceEvent.WAKE_STATE, state.ordinal.toLong(), detections.toLong(), previews.toLong(), discontinuities.toLong(), estimatedQueueMillis, frames, nonQuietFrames, actionRequests)
+        val now = SystemClock.elapsedRealtime()
+        if (state != WakeTrialState.LISTENING || lastTraceState != state || now - lastTraceAt >= 60_000L) {
+            FridayTrace.event(context, TraceSource.WAKE, TraceEvent.WAKE_STATE, state.ordinal.toLong(), detections.toLong(), previews.toLong(), discontinuities.toLong(), estimatedQueueMillis, frames, nonQuietFrames, actionRequests)
+            lastTraceState = state
+            lastTraceAt = now
+        }
         val fields = """${state.name}
 ${SystemClock.elapsedRealtime()}
 $detections

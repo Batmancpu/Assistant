@@ -186,18 +186,19 @@ internal class AcousticCalibrationPanel(
                     if (work.cancelled.get()) return "Training stopped"
                     detectors.add(StreamingKeyword(model, threshold))
                 }
+                val controlPassed = AcousticControl.check(activity, TraceSource.TRAINING, recognizer, detectors)
                 FridayTrace.event(activity, TraceSource.TRAINING, TraceEvent.MODEL_INIT, SystemClock.elapsedRealtime() - init)
                 val buffer = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
                 if (buffer <= 0) return "Microphone format unavailable"
-                val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000, AudioFormat.CHANNEL_IN_MONO,
+                val mic = AudioRecord(MediaRecorder.AudioSource.MIC, 16000, AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT, maxOf(16_000, buffer))
                 work.recorder.set(mic)
                 try {
                     if (mic.state != AudioRecord.STATE_INITIALIZED || work.cancelled.get()) return "Microphone not ready"
                     mic.startRecording()
                     if (mic.recordingState != AudioRecord.RECORDSTATE_RECORDING) return "Microphone not recording"
-                    FridayTrace.event(activity, TraceSource.TRAINING, TraceEvent.MIC_READY, maxOf(16_000, buffer).toLong(), MediaRecorder.AudioSource.VOICE_RECOGNITION.toLong(), (mic.activeRecordingConfiguration?.isClientSilenced == true).bit())
-                    show("Ready — speak now", "")
+                    FridayTrace.event(activity, TraceSource.TRAINING, TraceEvent.MIC_READY, maxOf(16_000, buffer).toLong(), MediaRecorder.AudioSource.MIC.toLong(), (mic.activeRecordingConfiguration?.isClientSilenced == true).bit())
+                    show(if (controlPassed) "Ready — speak now" else "Speech control did not fully match — testing live audio", "")
                     var noise = 0.003
                     var active = false
                     var samples = 0L
@@ -286,7 +287,9 @@ internal class AcousticCalibrationPanel(
                         // Extra silence only flushes this private training sample, never execution.
                         if (!tooLong) {
                             val padding = FloatArray(320)
-                            repeat(15) { feed(padding) }
+                            repeat(40) { feed(padding) }
+                            recognizer.finishTrainingInput()
+                            detectors.forEachIndexed { i, detector -> if (!hits[i]) hits[i] = detector.finishTrainingInput() }
                         }
                         val raw = recognizer.text().take(160)
                         val promptedIndex = if (liveCheck) 0 else run.index

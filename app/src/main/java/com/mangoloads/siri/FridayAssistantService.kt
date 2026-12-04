@@ -63,6 +63,7 @@ private class FridayAssistantSession(context: Context) : VoiceInteractionSession
         launchPending = true
         try {
             val intent = Intent(context, AssistantCommandActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
                 .putExtra(AssistantCommandActivity.EXTRA_ISSUED, android.os.SystemClock.elapsedRealtime())
             startAssistantActivity(intent)
             // The assistant task owns the interaction now; never run a second

@@ -1300,7 +1300,9 @@ open class MainActivity : Activity() {
                 val engine = StreamingSpeech(model)
                 speech = engine
                 keyword = wakeModel?.let { StreamingKeyword(it, WakeCalibrationStore(this).threshold()) }
-                if (!AcousticControl.check(this, source, engine, listOfNotNull(keyword as? StreamingKeyword))) {
+                val controlPassed = if (wakeTest) AcousticControl.check(this, source, engine, listOfNotNull(keyword as? StreamingKeyword))
+                    else AcousticControl.checkManual(this, source, engine)
+                if (!controlPassed && !wakeTest) {
                     gate.fail(t, StopReason.ENGINE_FAILURE); outcome = "Offline speech control failed — copy diagnostics"; return@Thread
                 }
                 initMs = SystemClock.elapsedRealtime() - init

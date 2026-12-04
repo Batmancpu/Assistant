@@ -435,7 +435,7 @@ open class MainActivity : Activity() {
             setOnClickListener {
                 if (!canUseFriday()) return@setOnClickListener
                 val s = gate.snapshot()
-                val snapshot = "Friday $buildVersion\nModel provisioned: ${vault.installed() != null}\nMicrophone permission: ${permitted()}\n" + "Engine: sherpa-onnx 2.0.3 / Zipformer 20M INT8\n" +
+                val snapshot = "Friday $buildVersion\nAndroid SDK: ${android.os.Build.VERSION.SDK_INT}\nModel provisioned: ${vault.installed() != null}\nMicrophone permission: ${permitted()}\n" + "Engine: sherpa-onnx 2.0.3 / Zipformer 20M INT8\n" +
                     "State: ${s.state}; reason: ${s.reason}; generation: ${s.generation}\n" +
                     "Accepted previews: ${s.accepted}; rejected: ${s.rejected}\n" +
                     "Wake model provisioned: ${wakeVault.installed() != null}\nAssistant role held: ${assistantRoleHeld()}\nActive assistant service: ${assistantSelected()}\n" +
@@ -878,6 +878,7 @@ open class MainActivity : Activity() {
         if (wakeVault.installed() == null) { status.text = "Wake model not ready"; return }
         if (!permitted()) { requestFor(if (liveCheck) 111 else 108, Manifest.permission.RECORD_AUDIO); return }
         hideConfirmation()
+        FridayTrace.event(this, TraceSource.TRAINING, TraceEvent.STOP_REQUEST)
         HandsFreeTrial.revoke(this)
         stopService(Intent(this, BackgroundWakeService::class.java))
         acousticCalibration.begin(liveCheck)
@@ -1032,6 +1033,7 @@ open class MainActivity : Activity() {
     private fun provisionBundledModels() {
         if (!bootstrapAvailable || importing || workerActive) return
         if (vault.installed() != null && wakeVault.installed() != null) return
+        FridayTrace.event(this, TraceSource.SETUP, TraceEvent.MODEL_INSTALL, 0L, 0L)
         importing = true
         bootstrapStatus = "Preparing offline models…"
         if (canUseFriday()) {
@@ -1044,9 +1046,11 @@ open class MainActivity : Activity() {
                 if (vault.installed() == null) assets.open("bootstrap/asr.zip").use { vault.install(it, ::smokeAsr) }
                 if (wakeVault.installed() == null) assets.open("bootstrap/kws.zip").use { wakeVault.install(it, ::smokeWake) }
                 "Offline models ready"
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                FridayTrace.exception(this, TraceSource.SETUP, e, 2L)
                 "Offline setup could not finish. Free storage and retry."
             }
+            FridayTrace.event(this, TraceSource.SETUP, TraceEvent.MODEL_INSTALL, 1L, (message == "Offline models ready").bit())
             runOnUiThread {
                 importing = false
                 bootstrapStatus = message
@@ -1195,16 +1199,20 @@ open class MainActivity : Activity() {
     /** Only the non-exported system-assistant Activity can request this path.
      * No caller-supplied command or transcript is accepted. */
     protected fun activateFromSystemAssistant() {
-        if (!canUseFriday() || !assistantSelected()) return
-        if (!power.enabled) { status.text = "Friday is off. Enable it manually."; return }
-        if (thermallyLimited) { status.text = "Friday paused while the device cools"; return }
+        if (!canUseFriday() || !assistantSelected()) {
+            FridayTrace.event(this, TraceSource.NATIVE, TraceEvent.STOP_REASON, 20L); return
+        }
+        if (!power.enabled) { FridayTrace.event(this, TraceSource.NATIVE, TraceEvent.STOP_REASON, 21L); status.text = "Friday is off. Enable it manually."; return }
+        if (thermallyLimited) { FridayTrace.event(this, TraceSource.NATIVE, TraceEvent.STOP_REASON, 22L); status.text = "Friday paused while the device cools"; return }
         if (setupStep < 9 || vault.installed() == null || importing || !permitted()) {
+            FridayTrace.event(this, TraceSource.NATIVE, TraceEvent.STOP_REASON, 23L)
             status.text = "Complete Friday's setup to use the system assistant"
             renderSetup()
             return
         }
         // Explicit foreground activation takes precedence over optional wake trial.
         // Do not restart the trial automatically after the command.
+        FridayTrace.event(this, TraceSource.NATIVE, TraceEvent.STOP_REQUEST)
         HandsFreeTrial.revoke(this)
         stopService(Intent(this, BackgroundWakeService::class.java))
         start(waitForLease = true)
@@ -1219,8 +1227,8 @@ open class MainActivity : Activity() {
         }
         communications.clear()
         hideConfirmation()
-        val model = vault.installed() ?: return
-        val wakeModel = if (wakeTest) wakeVault.installed() ?: return else null
+        val model = vault.installed() ?: run { FridayTrace.event(this, source, TraceEvent.MODEL_CHECK, 0L); return }
+        val wakeModel = if (wakeTest) wakeVault.installed() ?: run { FridayTrace.event(this, source, TraceEvent.MODEL_CHECK, 0L); return } else null
         val manager = getSystemService(AudioManager::class.java) ?: run { status.text = "Audio manager unavailable"; return }
         gate.enable(true)
         val t = gate.activate() ?: return

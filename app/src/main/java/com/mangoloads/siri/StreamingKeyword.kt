@@ -29,6 +29,10 @@ internal class StreamingKeyword(model: File, threshold: Float = WakeThresholds.B
 
     private var hitPending = false
     private var closed = false
+    private var decodedSteps = 0L
+    private var nonEmptyLabels = 0L
+    private var hits = 0L
+    fun traceValues() = longArrayOf(decodedSteps, nonEmptyLabels, hits)
 
     override fun accept(samples: FloatArray, firstSample: Long): WakeDetection? {
         check(!closed)
@@ -38,9 +42,10 @@ internal class StreamingKeyword(model: File, threshold: Float = WakeThresholds.B
         // Upstream v2.0.3 consumes/deduplicates results on subsequent decode calls.
         // Read exactly once immediately after each decode; do not drain first.
         val matched = KeywordDecodeLoop.firstHit(
-            { spotter.isReady(stream) }, { spotter.decode(stream) },
-            { spotter.getResult(stream).keyword }, WakeConfig.RESULT_LABEL)
+            { spotter.isReady(stream) }, { spotter.decode(stream); decodedSteps++ },
+            { spotter.getResult(stream).keyword.also { if (it.isNotEmpty()) nonEmptyLabels++ } }, WakeConfig.RESULT_LABEL)
         if (!matched) return null
+        hits++
         hitPending = true
         val end = firstSample + samples.size
         // Native silence resets change timestamp origin. Kotlin v2.0.3 omits

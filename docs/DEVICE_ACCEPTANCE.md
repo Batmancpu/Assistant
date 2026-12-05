@@ -14,3 +14,10 @@ Target Oppo Reno 10 5G, ColorOS 15, Android 15, ARM64. Automated build, unit/log
 | Performance | Measure actual p50/p95/p99, false wakes/hour, command accuracy, total and peak PSS, matched 24h battery, 72h survival, gaming and feedback echo. |
 
 No physical or native recorded-speech corpus acceptance result is claimed. The automated integration test uses simulated recognition results, production logic and timer ledger, not actual speech decoding or Android hardware action. Do not treat a green workflow as proof of wake accuracy. No private speech/test corpus is stored in the public repository.
+
+## v0.0.32 focused repair acceptance (physical results pending)
+- Upgrade from v0.0.29 or newer without uninstall/clear data. Confirm both models ready and personal enrollment retained. Separately test fresh thin installation with both v0.0.30 recovery ZIPs when practical.
+- With background wake trial running, press Start listening; verify manual capture acquires lease and reports audio, then previous trial resumes after safe cleanup. Turn Friday OFF during handoff and verify no restart.
+- Awake/unlocked: test native wake plus timer/brightness both with a deliberate pause and without a pause. Personal acoustic-only wake is still preview-only. Confirm actual timer/readback, not just recognition, and reject negated/unknown commands.
+- Start brrBoard dictation, camera video, a call and a voice recorder individually while wake trial runs. Check microphone yield, uninterrupted external recording, automatic resume after external capture ends, no stale commands. Record yield/resume counts and any Android silencing/lease issues. No simultaneous capture or authenticated keyboard IPC is claimed.
+- Copy full content-free diagnostics; measure real accuracy, battery, latency and PSS before broadening automatic task execution. Do not publish owner audio or transcripts.

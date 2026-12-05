@@ -27,6 +27,15 @@ class LiveSetupAndWakeTrialTest {
         assertTrue(WakePracticeAcceptance.matches(29, "Hey, play music.", false))
     }
 
+    @Test fun supervisedCollectionDoesNotDependOnExistingRecognition() {
+        assertTrue(WakePracticeAcceptance.collect(0, "", true))
+        assertTrue(WakePracticeAcceptance.collect(20, "unmatched", true))
+        assertTrue(WakePracticeAcceptance.collect(25, "Hey Friday", true))
+        assertFalse(WakePracticeAcceptance.collect(0, "Hey Friday Hey Friday", true))
+        assertFalse(WakePracticeAcceptance.collect(0, "", false))
+        assertFalse(WakePracticeAcceptance.collect(30, "", true))
+    }
+
     @Test fun onlyCompleteWakeAndRestrictedCommandsCanEnterHandsFreeTrial() {
         val raw = "Hey Friday, set a timer for five minutes."
         val command = WakeTrialCommand.fullCommand(raw)!!

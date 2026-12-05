@@ -42,8 +42,9 @@ internal class AcousticCalibrationPanel(
         val stats = WakeTrainingStats()
         var silentFrames = 0L
         var frames = 0L
+        var acousticSummary = "Personal acoustic candidate: not evaluated"
         fun summary() = (if (liveCheck) "Live wake check: " else "Wake calibration: ") +
-            stats.summary() + "; audio frames $frames; quiet frames $silentFrames"
+            stats.summary() + "; audio frames $frames; quiet frames $silentFrames; $acousticSummary"
     }
 
     fun diagnostics() = lastDiagnostics
@@ -83,7 +84,7 @@ internal class AcousticCalibrationPanel(
         val statistics = TextView(activity).apply { textSize = 14f; setPadding(0, 12, 0, 12) }
         val explanation = TextView(activity).apply {
             text = if (liveCheck) "Say Hey Friday ten times, pausing briefly between phrases. This checks the currently installed sensitivity without changing it. Speech text and audio are not saved."
-                else "One continuous session: 20 practice samples, then 10 independent validation samples. Follow each prompt and pause briefly. ASR text, wake detection and sample collection are separate results; no audio or transcript is saved."
+                else "One continuous session: 20 practice samples, then 10 independent validation samples. Follow each prompt and pause briefly. Your prompted speech supplies the training label even if transcription is wrong. A personal acoustic candidate is evaluated separately; no recording, transcript or voice features are saved."
         }
         listOf(progress, counter, prompt, state, signalLabel, signal, heard, lastResult, statistics, explanation).forEach { body.addView(it) }
         val scroll = android.widget.ScrollView(activity).apply { addView(body) }
@@ -125,7 +126,7 @@ internal class AcousticCalibrationPanel(
                 if (!liveCheck && run.finished && !work.cancelled.get()) {
                     val threshold = run.eligibleThreshold()
                     if (threshold != null) store.save(threshold)
-                    message = if (threshold == null) "Training completed. Existing sensitivity retained." else "Training completed. Wake sensitivity updated."
+                    message = (if (threshold == null) "Training completed. Existing sensitivity retained." else "Training completed. Wake sensitivity updated.") + "\n" + counts.acousticSummary
                     finished = true
                 }
             } catch (e: Exception) { FridayTrace.exception(activity, TraceSource.TRAINING, e, 1L); message = "Training could not finish. Check microphone and retry." }
@@ -175,6 +176,8 @@ internal class AcousticCalibrationPanel(
         val signal = CaptureSignal()
         val preRoll = ArrayDeque<FloatArray>()
         val detectors = mutableListOf<StreamingKeyword>()
+        val personal = PersonalWakeTrial()
+        val features = ArrayList<FloatArray>(150)
         var speech: StreamingSpeech? = null
         try {
             lease.use {
@@ -221,6 +224,7 @@ internal class AcousticCalibrationPanel(
                     fun restart() {
                         recognizer.nextUtterance()
                         detectors.forEach { it.nextUtterance() }
+                        features.forEach { it.fill(0f) }; features.clear()
                         samples = 0; voiced = 0; quiet = 0; peak = 0f; clipped = 0
                         hits = BooleanArray(detectors.size); active = false
                     }
@@ -275,6 +279,7 @@ internal class AcousticCalibrationPanel(
                                 continue
                             }
                             active = true; voiced = 1; peak = framePeak; clipped = frameClips
+                            if (!liveCheck) features.add(PersonalWakeTrial.feature(frame))
                             for (part in preRoll) { feed(part); part.fill(0f) }
                             preRoll.clear()
                             show("Listening…", "", level)
@@ -282,10 +287,12 @@ internal class AcousticCalibrationPanel(
                         }
                         if (speaking) { voiced++; quiet = 0 } else quiet++
                         peak = maxOf(peak, framePeak); clipped += frameClips
+                        if (!liveCheck && features.size < PersonalWakeTrial.MAX_FRAMES) features.add(PersonalWakeTrial.feature(frame))
                         feed(frame)
                         if (samples % 3200L == 0L) show("Listening…", recognizer.text(), level)
                         val tooLong = samples >= 80_000L
                         if (quiet < 25 && !tooLong) continue
+                        val capturedSamples = samples
                         // Extra silence only flushes this private training sample, never execution.
                         if (!tooLong) {
                             val padding = FloatArray(320)
@@ -299,9 +306,13 @@ internal class AcousticCalibrationPanel(
                         val asrMatched = WakePracticeAcceptance.matches(promptedIndex, raw, false)
                         val wakeHit = hits.getOrElse(if (liveCheck) 0 else run.currentIndex) { false }
                         val quality = !tooLong && voiced >= 8 && peak >= 0.012f &&
-                            clipped <= maxOf(1L, samples / 100)
-                        val usable = quality && WakePracticeAcceptance.matches(promptedIndex, raw, hits.any { it })
+                            clipped <= maxOf(1L, capturedSamples / 100)
+                        val usable = if (liveCheck) quality else WakePracticeAcceptance.collect(promptedIndex, raw, quality)
                         val accepted = if (liveCheck) usable else usable && run.record(hits.toList(), true)
+                        if (!liveCheck && accepted) {
+                            personal.observe(promptedIndex, features.take((features.size - quiet).coerceAtLeast(0)))
+                            counts.acousticSummary = personal.summary()
+                        }
                         FridayTrace.event(activity, TraceSource.TRAINING, TraceEvent.SIGNAL, *signal.values())
                         counts.stats.observe(positive, wakeHit, asrMatched, accepted)
                         var mask = 0L
@@ -327,6 +338,7 @@ internal class AcousticCalibrationPanel(
             }
         } finally {
             FridayTrace.event(activity, TraceSource.TRAINING, TraceEvent.SIGNAL, *signal.values())
+            features.forEach { it.fill(0f) }; features.clear(); personal.close()
             pcm.fill(0); frame.fill(0f); preRoll.forEach { it.fill(0f) }; preRoll.clear()
             detectors.forEach { FridayTrace.event(activity, TraceSource.TRAINING, TraceEvent.KWS_SUMMARY, *it.traceValues()); try { it.close() } catch (_: Exception) {} }
             speech?.let { FridayTrace.event(activity, TraceSource.TRAINING, TraceEvent.ASR_SUMMARY, *it.traceValues()) }

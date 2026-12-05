@@ -8,6 +8,11 @@ internal object WakePracticeAcceptance {
     private fun normalize(value: String) = value.lowercase(Locale.ROOT)
         .replace(Regex("[^a-z0-9]+"), " ").trim()
 
+    /** Explicit prompt supplies the label. A recognizer miss must not exclude a trial.
+     * A clearly repeated wake phrase is not a single utterance. No execution authority. */
+    fun collect(index: Int, recognized: String, quality: Boolean): Boolean =
+        quality && index in 0..29 && Regex("\\bhey friday\\b").findAll(normalize(recognized)).count() <= 1
+
     fun matches(index: Int, recognized: String, keywordDetected: Boolean): Boolean {
         if (index !in 0..29) return false
         val text = normalize(recognized)

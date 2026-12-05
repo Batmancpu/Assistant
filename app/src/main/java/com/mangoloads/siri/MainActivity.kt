@@ -257,8 +257,14 @@ open class MainActivity : Activity() {
             setOnClickListener { if (canUseFriday()) acousticCalibration.cancel() }
         })
         layout.addView(Button(this).apply {
-            text = "Reset wake threshold"
-            setOnClickListener { if (canUseFriday()) acousticCalibration.reset() }
+            text = "Reset wake threshold and personal voice profile"
+            setOnClickListener {
+                if (canUseFriday()) {
+                    HandsFreeTrial.revoke(this@MainActivity)
+                    stopService(Intent(this@MainActivity, BackgroundWakeService::class.java))
+                    acousticCalibration.reset()
+                }
+            }
         })
         status = TextView(this).apply { textSize = 18f; text = "Idle"; isSaveEnabled = false }
         layout.addView(status)
@@ -838,7 +844,7 @@ open class MainActivity : Activity() {
             1 -> { title = "Allow microphone"; body = "Friday needs the microphone to hear your commands and train Hey Friday. Audio stays on this device."; action = "Allow microphone"; run = { openCapability(FridayCapability.MICROPHONE) } }
             2 -> { title = "Default assistant"; body = "Choose Friday as your digital assistant. If the Android screen does not offer a choice, return here and try the next supported settings route."; action = "Choose Friday"; run = { requestAssistantRole() } }
             3 -> { title = "Enable notifications"; body = "Notifications show background wake status and deliver timer and reminder alerts."; action = "Allow notifications"; run = { openCapability(FridayCapability.NOTIFICATIONS) } }
-            4 -> { title = "Teach Hey Friday"; body = "Tap Start once. Say each phrase when Ready appears, with a short pause between phrases. You can see what the speech model heard. 20 practice and 10 validation trials calibrate wake sensitivity; no audio or transcript is saved."; action = "Start voice training"; run = { beginVoiceTraining() } }
+            4 -> { title = "Teach Hey Friday"; body = "Tap Start once. Say each phrase when Ready appears, with a short pause between phrases. You can see what the speech model heard. 20 practice and 10 validation trials calibrate wake sensitivity and test your personal pronunciation. A passing profile is encrypted locally; no raw audio or transcript is saved."; action = "Start voice training"; run = { beginVoiceTraining() } }
             5 -> { title = "Accurate timer alerts"; body = "Allow exact alarms if you want precise timer and reminder alerts. You can skip this."; action = "Open alarm permissions"; run = { openSystemSettings(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, true) } }
             6 -> { title = "Device settings controls"; body = "Optional: allow Friday to change supported settings such as brightness and rotation."; action = "Allow system settings changes"; run = { openSystemSettings(android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS, true) } }
             7 -> { title = "Media controls"; body = "Optional: Android notification-listener access is needed for supported media-session controls. Friday does not inspect notification text. Already granted access is detected automatically."; action = "Open media access"; setupSkip.text = "Continue"; run = { openMediaAccess() } }
@@ -866,7 +872,7 @@ open class MainActivity : Activity() {
         try {
             startForegroundService(Intent(this, BackgroundWakeService::class.java).setAction(BackgroundWakeService.START)
                 .putExtra("action-session", session))
-            status.text = "Hands-free timer and brightness trial requested. Check the ongoing notification."
+            status.text = "Hands-free trial requested. A validated personal profile can recognize an isolated wake phrase for preview only. Check the ongoing notification."
         } catch (_: RuntimeException) {
             HandsFreeTrial.revoke(this)
             status.text = "Android could not start background listening"

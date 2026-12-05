@@ -6,7 +6,7 @@ import kotlin.math.ln
 import kotlin.math.abs
 
 /**
- * Session-only, supervised acoustic candidate. This is not neural retraining,
+ * Supervised acoustic candidate. This is not neural retraining,
  * speaker authentication, or a command/wake authorization signal.
  * Fit only isolated positive practice; score held-out prompts without refitting.
  */
@@ -48,9 +48,16 @@ internal class PersonalWakeTrial : AutoCloseable {
         threshold = (distances[distances.size * 3 / 4] * 1.35).coerceAtLeast(0.0001)
     }
 
+    fun validatedProfile(): PersonalWakeProfile? {
+        val limit = threshold ?: return null
+        if (positive != 5 || negative != 5 || hits != 5 || falseHits != 0 || unavailable != 0 ||
+            !limit.isFinite() || limit > PersonalWakeProfile.MAX_THRESHOLD) return null
+        return PersonalWakeProfile(limit, templates.map { t -> t.map { it.copyOf() } })
+    }
+
     fun summary(): String = "Personal acoustic candidate: ${templates.size} templates; held-out hits $hits/$positive; false hits $falseHits/$negative; unavailable $unavailable" +
         if (positive == 5 && negative == 5)
-            if (hits >= 4 && falseHits == 0 && unavailable == 0) "; foreground gate passed (not enabled)" else "; foreground gate not passed"
+            if (hits == 5 && falseHits == 0 && unavailable == 0 && (threshold ?: Double.POSITIVE_INFINITY) <= PersonalWakeProfile.MAX_THRESHOLD) "; foreground gate passed (not enabled)" else "; foreground gate not passed"
         else ""
 
     override fun close() {
@@ -61,7 +68,7 @@ internal class PersonalWakeTrial : AutoCloseable {
 
     companion object {
         const val MAX_FRAMES = 250
-        private const val BINS = 12
+        internal const val BINS = 12
         private val frequencies = doubleArrayOf(150.0, 250.0, 400.0, 600.0, 850.0, 1100.0, 1500.0, 2000.0, 2600.0, 3300.0, 4200.0, 5500.0)
         private val coefficients = frequencies.map { 2 * cos(2 * PI * it / 16000) }
         private val window = DoubleArray(320) { 0.5 - 0.5 * cos(2 * PI * it / 319) }
@@ -86,7 +93,7 @@ internal class PersonalWakeTrial : AutoCloseable {
             return values
         }
 
-        private fun score(sample: List<FloatArray>, refs: List<List<FloatArray>>): Double =
+        internal fun score(sample: List<FloatArray>, refs: List<List<FloatArray>>): Double =
             refs.map { distance(sample, it) }.sorted().take(3).average()
 
         /** Bounded dynamic time warping; lengths and dimensions checked at observation. */

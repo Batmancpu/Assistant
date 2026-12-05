@@ -34,6 +34,34 @@ class PersonalWakeTrialTest {
         }
     }
 
+    @Test fun onlyPerfectIndependentGateExportsAndProfileRoundTrips() {
+        val positive = phrase(listOf(400, 850, 1500, 2600))
+        val negative = phrase(listOf(2600, 1500, 850, 400))
+        PersonalWakeTrial().use { trial ->
+            repeat(15) { trial.observe(it, positive) }
+            repeat(5) { trial.observe(20 + it, positive) }
+            repeat(5) { trial.observe(25 + it, negative) }
+            trial.validatedProfile()!!.use { profile ->
+                val bytes = profile.encode()
+                PersonalWakeProfile.decode(bytes).use {
+                    assertTrue(it.matches(positive))
+                    assertFalse(it.matches(negative))
+                    val detector = PersonalWakeDetector(it)
+                    var hits = 0
+                    for (hz in listOf(400, 850, 1500, 2600)) repeat(4) {
+                        if (detector.accept(FloatArray(320) { i -> (0.1 * sin(2 * PI * hz * i / 16000)).toFloat() })) hits++
+                    }
+                    repeat(25) { if (detector.accept(FloatArray(320))) hits++ }
+                    assertEquals(1, hits)
+                    detector.close()
+                }
+                try { PersonalWakeProfile.decode(bytes.copyOf(bytes.size - 1)); fail("truncated profile") }
+                catch (_: IllegalArgumentException) { }
+                bytes.fill(0)
+            }
+        }
+    }
+
     @Test fun unavailableOrConfusableNegativesNeverPass() {
         val positive = phrase(listOf(400, 850, 1500, 2600))
         PersonalWakeTrial().use { trial ->
@@ -41,6 +69,7 @@ class PersonalWakeTrialTest {
             repeat(5) { trial.observe(20 + it, positive) }
             repeat(5) { trial.observe(25 + it, positive) }
             assertTrue(trial.summary().contains("foreground gate not passed"))
+            assertNull(trial.validatedProfile())
         }
         PersonalWakeTrial().use { trial ->
             repeat(15) { trial.observe(it, emptyList()) }

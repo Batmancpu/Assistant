@@ -43,8 +43,10 @@ internal class AcousticCalibrationPanel(
         var silentFrames = 0L
         var frames = 0L
         var acousticSummary = "Personal acoustic candidate: not evaluated"
+        var personalHits = 0
+        var personalAttempts = 0
         fun summary() = (if (liveCheck) "Live wake check: " else "Wake calibration: ") +
-            stats.summary() + "; audio frames $frames; quiet frames $silentFrames; $acousticSummary"
+            stats.summary() + "; audio frames $frames; quiet frames $silentFrames; $acousticSummary; personal live hits $personalHits/$personalAttempts"
     }
 
     fun diagnostics() = lastDiagnostics
@@ -83,8 +85,8 @@ internal class AcousticCalibrationPanel(
         val lastResult = TextView(activity).apply { textSize = 16f; text = "No completed utterance yet" }
         val statistics = TextView(activity).apply { textSize = 14f; setPadding(0, 12, 0, 12) }
         val explanation = TextView(activity).apply {
-            text = if (liveCheck) "Say Hey Friday ten times, pausing briefly between phrases. This checks the currently installed sensitivity without changing it. Speech text and audio are not saved."
-                else "One continuous session: 20 practice samples, then 10 independent validation samples. Follow each prompt and pause briefly. Your prompted speech supplies the training label even if transcription is wrong. A personal acoustic candidate is evaluated separately; no recording, transcript or voice features are saved."
+            text = if (liveCheck) "Say Hey Friday ten times, pausing briefly between phrases. This checks the currently installed sensitivity and any saved personal profile without changing them. Speech text and audio are not saved."
+                else "One continuous session: 20 practice samples, then 10 independent validation samples. Follow each prompt and pause briefly. Your prompted speech supplies the training label even if transcription is wrong. A personal acoustic candidate is evaluated separately. If all five held-out wake phrases and all five negative checks pass, encrypted speech features are saved for the optional background preview. No raw recording or transcript is saved."
         }
         listOf(progress, counter, prompt, state, signalLabel, signal, heard, lastResult, statistics, explanation).forEach { body.addView(it) }
         val scroll = android.widget.ScrollView(activity).apply { addView(body) }
@@ -177,6 +179,8 @@ internal class AcousticCalibrationPanel(
         val preRoll = ArrayDeque<FloatArray>()
         val detectors = mutableListOf<StreamingKeyword>()
         val personal = PersonalWakeTrial()
+        val savedProfile = if (liveCheck) PersonalWakeStore(activity).load() else null
+        if (liveCheck) counts.acousticSummary = if (savedProfile != null) "Personal profile loaded" else "No validated personal profile"
         val features = ArrayList<FloatArray>(150)
         var speech: StreamingSpeech? = null
         try {
@@ -279,7 +283,7 @@ internal class AcousticCalibrationPanel(
                                 continue
                             }
                             active = true; voiced = 1; peak = framePeak; clipped = frameClips
-                            if (!liveCheck) features.add(PersonalWakeTrial.feature(frame))
+                            if (!liveCheck || savedProfile != null) features.add(PersonalWakeTrial.feature(frame))
                             for (part in preRoll) { feed(part); part.fill(0f) }
                             preRoll.clear()
                             show("Listening…", "", level)
@@ -287,7 +291,7 @@ internal class AcousticCalibrationPanel(
                         }
                         if (speaking) { voiced++; quiet = 0 } else quiet++
                         peak = maxOf(peak, framePeak); clipped += frameClips
-                        if (!liveCheck && features.size < PersonalWakeTrial.MAX_FRAMES) features.add(PersonalWakeTrial.feature(frame))
+                        if ((!liveCheck || savedProfile != null) && features.size < PersonalWakeTrial.MAX_FRAMES) features.add(PersonalWakeTrial.feature(frame))
                         feed(frame)
                         if (samples % 3200L == 0L) show("Listening…", recognizer.text(), level)
                         val tooLong = samples >= 80_000L
@@ -309,6 +313,10 @@ internal class AcousticCalibrationPanel(
                             clipped <= maxOf(1L, capturedSamples / 100)
                         val usable = if (liveCheck) quality else WakePracticeAcceptance.collect(promptedIndex, raw, quality)
                         val accepted = if (liveCheck) usable else usable && run.record(hits.toList(), true)
+                        if (liveCheck && savedProfile != null) {
+                            counts.personalAttempts++
+                            if (quality && savedProfile.matches(features.take((features.size - quiet).coerceAtLeast(0)))) counts.personalHits++
+                        }
                         if (!liveCheck && accepted) {
                             personal.observe(promptedIndex, features.take((features.size - quiet).coerceAtLeast(0)))
                             counts.acousticSummary = personal.summary()
@@ -325,8 +333,19 @@ internal class AcousticCalibrationPanel(
                             wakeHit -> "Wake detected · ASR ${if (asrMatched) "matched" else "did not match"}"
                             else -> "Wake not detected · ASR ${if (asrMatched) "matched" else "did not match"}"
                         }
-                        show(result + if (!liveCheck) (if (accepted) " · sample collected" else " · repeat this prompt") else "", raw, final = true)
-                        if (done()) break
+                        show(result + if (!liveCheck) (if (accepted) " · sample collected" else " · repeat this prompt") else if (savedProfile != null) " · personal hits ${counts.personalHits}/${counts.personalAttempts}" else "", raw, final = true)
+                        if (done()) {
+                            if (!liveCheck) synchronized(work) {
+                                if (!work.cancelled.get()) {
+                                    val profile = personal.validatedProfile()
+                                    if (profile != null) profile.use {
+                                        try { PersonalWakeStore(activity).save(it); counts.acousticSummary += "; encrypted profile saved" }
+                                        catch (_: Exception) { counts.acousticSummary += "; profile could not be saved" }
+                                    } else counts.acousticSummary += "; previous profile retained"
+                                }
+                            }
+                            break
+                        }
                         restart()
                         if (tooLong) blockedUntilQuiet = true
                     }
@@ -338,7 +357,7 @@ internal class AcousticCalibrationPanel(
             }
         } finally {
             FridayTrace.event(activity, TraceSource.TRAINING, TraceEvent.SIGNAL, *signal.values())
-            features.forEach { it.fill(0f) }; features.clear(); personal.close()
+            features.forEach { it.fill(0f) }; features.clear(); personal.close(); savedProfile?.close()
             pcm.fill(0); frame.fill(0f); preRoll.forEach { it.fill(0f) }; preRoll.clear()
             detectors.forEach { FridayTrace.event(activity, TraceSource.TRAINING, TraceEvent.KWS_SUMMARY, *it.traceValues()); try { it.close() } catch (_: Exception) {} }
             speech?.let { FridayTrace.event(activity, TraceSource.TRAINING, TraceEvent.ASR_SUMMARY, *it.traceValues()) }
@@ -350,7 +369,7 @@ internal class AcousticCalibrationPanel(
     fun reset() {
         if (!allowed()) return
         cancel()
-        try { store.reset(); report("Wake calibration reset") }
+        try { store.reset(); PersonalWakeStore(activity).reset(); report("Wake calibration and personal profile reset") }
         catch (_: Exception) { report("Wake calibration could not be reset") }
     }
 
@@ -360,7 +379,7 @@ internal class AcousticCalibrationPanel(
         dialog?.dismiss(); dialog = null
         operation?.apply {
             FridayTrace.event(activity, TraceSource.TRAINING, TraceEvent.STOP_REQUEST)
-            cancelled.set(true)
+            synchronized(this) { cancelled.set(true) }
             try { recorder.get()?.stop() } catch (_: RuntimeException) {}
         }
     }

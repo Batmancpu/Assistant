@@ -151,6 +151,8 @@ class BackgroundWakeService : Service() {
         val detector = StreamingKeyword(wake, WakeCalibrationStore(this).threshold())
         FridayTrace.event(this, TraceSource.WAKE, TraceEvent.MODEL_INIT, SystemClock.elapsedRealtime() - init)
         val minimum = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val personal = PersonalWakeStore(this).load()?.let { PersonalWakeDetector(it) }
+        report.personalProfile = personal != null
         var history = PcmRing(WakeCaptureWindow.SAMPLES)
         var reader: Thread? = null
         var recorder: AudioRecord? = null
@@ -195,21 +197,25 @@ class BackgroundWakeService : Service() {
                         FridayTrace.event(this, TraceSource.WAKE, TraceEvent.KWS_SUMMARY, *detector.traceValues())
                         traceHeartbeat = now
                     }
-                    val hit = detector.accept(frame.data, frame.firstSample - streamOrigin) ?: continue
+                    val nativeHit = detector.accept(frame.data, frame.firstSample - streamOrigin)
+                    // Optional personalized isolated-phrase preview. Never grants direct action authority.
+                    val personalHit = nativeHit == null && unlockedInteractive() && personal?.accept(frame.data) == true
+                    if (nativeHit == null && !personalHit) continue
+                    if (personalHit) report.personalDetections++
                     FridayTrace.event(this, TraceSource.WAKE, TraceEvent.WAKE_HIT, history.endSample - history.firstSample)
                     FridayTrace.event(this, TraceSource.WAKE, TraceEvent.KWS_SUMMARY, *detector.traceValues())
                     val session = actionSession
                     report.detections++
                     report.estimatedQueueMillis = frames.size * 20L
                     report.write(WakeTrialState.DETECTED)
-                    lastEvent = "Wake detected"
-                    publish("Wake detected — listening")
+                    lastEvent = if (personalHit) "Personal wake detected — preview only" else "Wake detected"
+                    publish(if (personalHit) "Personal wake — say command now" else "Wake detected — listening")
                     if (unlockedInteractive()) {
-                        val result = commandTrial(asr, history, hit, frame.firstSample + frame.data.size)
+                        val result = commandTrial(asr, history, nativeHit, frame.firstSample + frame.data.size, personalHit)
                         if (stop.get() || deadRecorder.get()) break
                         if (result != null) report.previews++
                         val direct = result?.direct
-                        val requested = direct != null && session != null && session == actionSession &&
+                        val requested = !personalHit && direct != null && session != null && session == actionSession &&
                             !stop.get() && !deadRecorder.get() && !discontinuity.get() && unlockedInteractive() &&
                             audio.mode == AudioManager.MODE_NORMAL && frames.size <= 25 &&
                             checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
@@ -224,6 +230,7 @@ class BackgroundWakeService : Service() {
                     } else { FridayTrace.event(this, TraceSource.WAKE, TraceEvent.STOP_REASON, 3L); lastEvent = "Wake heard; phone locked" }
                     history.clear()
                     detector.nextUtterance()
+                    personal?.reset()
                     history = PcmRing(WakeCaptureWindow.SAMPLES)
                     streamOrigin = -1L
                     publish("Listening for Hey Friday")
@@ -238,7 +245,7 @@ class BackgroundWakeService : Service() {
             if (reader?.isAlive == true) stop.set(true)
             try { recorder?.unregisterAudioRecordingCallback(recordListener) } catch (_: RuntimeException) { }
             FridayTrace.event(this, TraceSource.WAKE, TraceEvent.KWS_SUMMARY, *detector.traceValues())
-            try { recorder?.release() } finally { detector.close() }
+            try { recorder?.release() } finally { try { detector.close() } finally { personal?.close() } }
             history.clear()
             for (frame in frames) frame.data.fill(0f)
             frames.clear()
@@ -313,12 +320,13 @@ class BackgroundWakeService : Service() {
 
     private data class TrialResult(val direct: WakeTrialCommand?)
 
-    private fun commandTrial(asr: File, history: PcmRing, hit: WakeDetection, nextSample: Long): TrialResult? {
+    private fun commandTrial(asr: File, history: PcmRing, hit: WakeDetection?, nextSample: Long, personalOnly: Boolean): TrialResult? {
         // The result must correspond to the contiguous capture ring, not native
         // segment-local token timestamps. Keep the strict full-wake ASR gate.
-        val onset = WakeCaptureWindow.retainedStart(hit, history) ?: run { FridayTrace.event(this, TraceSource.WAKE, TraceEvent.STOP_REASON, 4L); return null }
+        val onset = if (personalOnly) history.endSample else hit?.let { WakeCaptureWindow.retainedStart(it, history) }
+            ?: run { FridayTrace.event(this, TraceSource.WAKE, TraceEvent.STOP_REASON, 4L); return null }
         val retained = FloatArray(WakeCaptureWindow.SAMPLES)
-        val count = history.copyFrom(onset, retained) ?: return null
+        val count = if (personalOnly) 0 else history.copyFrom(onset, retained) ?: return null
         return try {
             val init = SystemClock.elapsedRealtime()
             StreamingSpeech(asr).use { engine ->
@@ -343,7 +351,7 @@ class BackgroundWakeService : Service() {
                         gate.frame(frame.data.maxOf { abs(it) })
                         if (++prepareFrames % 5 == 0) {
                             val raw = engine.text()
-                            gate.prepare(WakeTrialCommand.fullCommand(raw) ?: WakeTail.command(raw), 100)
+                            gate.prepare(if (personalOnly) raw else WakeTrialCommand.fullCommand(raw) ?: WakeTail.command(raw), 100)
                         }
                         val endpoint = engine.endpoint()
                         if (prepareFrames % 50 == 0 || gate.mayFinish(endpoint)) {
@@ -352,11 +360,11 @@ class BackgroundWakeService : Service() {
                         }
                         if (gate.mayFinish(endpoint)) {
                             val raw = engine.text()
-                            val full = WakeTrialCommand.fullCommand(raw)
-                            val parsed = gate.stableFinal(full ?: WakeTail.command(raw), endpoint)
+                            val full = if (personalOnly) null else WakeTrialCommand.fullCommand(raw)
+                            val parsed = gate.stableFinal(if (personalOnly) raw else full ?: WakeTail.command(raw), endpoint)
                             FridayTrace.event(this, TraceSource.WAKE, TraceEvent.FINAL, raw.isNotBlank().bit(), (parsed != null).bit(), (parsed != null).bit(), (full != null).bit())
                             if (parsed == null) return null
-                            return TrialResult(if (full != null) WakeTrialCommand.from(parsed) else null)
+                            return TrialResult(if (!personalOnly && full != null) WakeTrialCommand.from(parsed) else null)
                         }
                     } finally {
                         frame.data.fill(0f)

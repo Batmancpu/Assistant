@@ -15,6 +15,8 @@ internal class WakeRuntimeReport(private val context: Context) {
     var frames = 0L
     var nonQuietFrames = 0L
     var actionRequests = 0L
+    var personalProfile = false
+    var personalDetections = 0L
 
     private var lastTraceState: WakeTrialState? = null
     private var lastTraceAt = 0L
@@ -34,6 +36,8 @@ $estimatedQueueMillis
 $frames
 $nonQuietFrames
 $actionRequests
+${if (personalProfile) 1 else 0}
+$personalDetections
 """
         try {
             val stream = file.startWrite()
@@ -47,7 +51,7 @@ $actionRequests
     fun readSummary(): String {
         return try {
             val lines = file.openRead().use { it.readNBytes(256).decodeToString().trim().split('\n') }
-            require(lines.size == 6 || lines.size == 9)
+            require(lines.size == 6 || lines.size == 9 || lines.size == 11)
             val state = WakeTrialState.valueOf(lines[0])
             val time = lines[1].toLong()
             val now = SystemClock.elapsedRealtime()
@@ -55,7 +59,8 @@ $actionRequests
             val counts = lines.drop(2).map { it.toLong().also { n -> require(n >= 0) } }
             "Wake trial last event: ${state.label} ($age); detections ${counts[0]}; accepted previews ${counts[1]}; " +
                 "continuity losses ${counts[2]}; queued audio estimate ${counts[3]} ms" +
-                if (counts.size == 7) "; audio frames ${counts[4]}; non-quiet frames ${counts[5]}; action requests ${counts[6]}" else ""
+                (if (counts.size >= 7) "; audio frames ${counts[4]}; non-quiet frames ${counts[5]}; action requests ${counts[6]}" else "") +
+                if (counts.size == 9) "; personal profile ${counts[7] == 1L}; personal detections ${counts[8]}" else ""
         } catch (_: Exception) {
             "Wake trial last event unavailable"
         }

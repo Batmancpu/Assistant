@@ -18,6 +18,8 @@ import android.media.AudioRecord
 import android.media.AudioRecordingConfiguration
 import android.media.MediaRecorder
 import android.os.IBinder
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import java.io.File
@@ -32,7 +34,9 @@ class BackgroundWakeService : Service() {
     private val stop = AtomicBoolean(false)
     private val discontinuity = AtomicBoolean(false)
     private val deadRecorder = AtomicBoolean(false)
-    private val captureEnding = AtomicBoolean(false)
+    private val captureEnding = AtomicBoolean(true)
+    private val yielded = AtomicBoolean(false)
+    private val availability = ArrayBlockingQueue<Unit>(1)
     private val terminal = AtomicReference(WakeTrialState.STOPPED)
     private val activeRecorder = AtomicReference<AudioRecord?>()
     private val frames = ArrayBlockingQueue<Frame>(100)
@@ -48,11 +52,14 @@ class BackgroundWakeService : Service() {
     }
     private val modeListener = AudioManager.OnModeChangedListener {
         FridayTrace.event(this, TraceSource.WAKE, TraceEvent.AUDIO_MODE, it.toLong())
-        if (it != AudioManager.MODE_NORMAL) end("Microphone yielded to another audio session", WakeTrialState.BUSY)
+        if (it != AudioManager.MODE_NORMAL) requestYield(16L)
+        availability.offer(Unit)
     }
-    private val recordListener = object : AudioManager.AudioRecordingCallback() {
+    // Only recording-count evidence is used. No external app identity or recording content.
+    private val availabilityListener = object : AudioManager.AudioRecordingCallback() {
         override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>) {
-            if (configs.any { it.isClientSilenced }) { FridayTrace.event(this@BackgroundWakeService, TraceSource.WAKE, TraceEvent.MIC_SILENCED); end("Microphone silenced by Android", WakeTrialState.BUSY) }
+            if (configs.size > 1 && activeRecorder.get() != null && !captureEnding.get()) requestYield(16L)
+            availability.offer(Unit)
         }
     }
     private data class Frame(val firstSample: Long, val data: FloatArray)
@@ -87,50 +94,106 @@ class BackgroundWakeService : Service() {
         }
         report.write(WakeTrialState.PREPARING)
         audio.addOnModeChangedListener(mainExecutor, modeListener)
+        audio.registerAudioRecordingCallback(availabilityListener, Handler(Looper.getMainLooper()))
         thermal.addThermalStatusListener(mainExecutor, thermalListener)
         worker = Thread(::runTrial, "friday-wake-decoder").also { it.start() }
         return START_NOT_STICKY
     }
 
+    private fun requestYield(reason: Long) {
+        if (stop.get()) return
+        if (yielded.compareAndSet(false, true)) {
+            FridayTrace.event(this, TraceSource.WAKE, TraceEvent.STOP_REASON, reason)
+            captureEnding.set(true)
+            lastEvent = "Microphone yielded; waiting for availability"
+            haltRecorder()
+        }
+        availability.offer(Unit)
+    }
+
+    private fun recordingCount(): Int = try { audio.activeRecordingConfigurations.size }
+        catch (_: RuntimeException) { Int.MAX_VALUE }
+
+    /** Existing foreground service waits without an open recorder or native model.
+     * Coalesced callbacks wake the worker; a slow bounded poll handles lost callbacks.
+     * Never start a new foreground service from background. */
+    private fun awaitMicrophone(notBefore: Long): Boolean {
+        var reported = false
+        while (!stop.get()) {
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ||
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                end("Microphone permission revoked", WakeTrialState.BUSY); return false
+            }
+            if (thermal.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE) {
+                end("Paused for thermal pressure", WakeTrialState.LIMITED); return false
+            }
+            val available = MicrophoneRecoveryPolicy.available(audio.mode == AudioManager.MODE_NORMAL, recordingCount())
+            val wait = notBefore - SystemClock.elapsedRealtime()
+            if (available && wait <= 0) return !stop.get()
+            if (!reported) {
+                report.estimatedQueueMillis = 0
+                report.write(WakeTrialState.BUSY)
+                lastEvent = "Waiting for microphone; no recording"
+                publish("Microphone paused — will resume")
+                reported = true
+            }
+            availability.poll(if (available) wait.coerceIn(1L, 15_000L) else 15_000L, TimeUnit.MILLISECONDS)
+        }
+        return false
+    }
+
     private fun runTrial() {
         var stage = 1L
+        var nextAttemptAt = 0L
+        var retryDelay = 350L
+        var deadRecoveries = 0
+        var resuming = false
         try {
-            if (audio.mode != AudioManager.MODE_NORMAL || thermal.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE) {
-                end("Microphone or thermal resources unavailable")
-                return
-            }
-            val lease = MicrophoneLease.acquire(this)
-            FridayTrace.event(this, TraceSource.WAKE, TraceEvent.LEASE, (lease != null).bit())
-            if (lease == null) {
-                end("Microphone already in use by Friday", WakeTrialState.BUSY)
-                return
-            }
-            lease.use {
-                stage = 2L
-                val models = WakeModelFiles(this)
-                val wake = models.wake.installed()?.takeIf(models.wake::verify) ?: error("Wake model unavailable")
-                val asr = models.asr.installed()?.takeIf(models.asr::verify) ?: error("Speech model unavailable")
-                FridayTrace.event(this, TraceSource.WAKE, TraceEvent.MODEL_CHECK, 1L)
-                stage = 3L
-                listen(wake, asr)
-                // One recovery only for a dead native recorder. Discard all old
-                // samples, streams and pending command evidence before reopening.
-                if (deadRecorder.get() && !stop.get() && !discontinuity.get() &&
-                    audio.mode == AudioManager.MODE_NORMAL &&
-                    thermal.currentThermalStatus < PowerManager.THERMAL_STATUS_SEVERE &&
-                    checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            while (!stop.get() && awaitMicrophone(nextAttemptAt)) {
+                yielded.set(false)
+                if (stop.get()) break
+                if (!MicrophoneRecoveryPolicy.available(audio.mode == AudioManager.MODE_NORMAL, recordingCount())) continue
+                val lease = MicrophoneLease.acquire(this)
+                FridayTrace.event(this, TraceSource.WAKE, TraceEvent.LEASE, (lease != null).bit())
+                if (lease == null) {
+                    // Another explicit Friday capture owns the lease: do not fight it.
+                    end("Microphone already in use by Friday", WakeTrialState.BUSY)
+                    break
+                }
+                val attemptStart = SystemClock.elapsedRealtime()
+                lease.use {
+                    stage = 2L
+                    val models = WakeModelFiles(this)
+                    val wake = models.wake.installed()?.takeIf(models.wake::verify) ?: error("Wake model unavailable")
+                    val asr = models.asr.installed()?.takeIf(models.asr::verify) ?: error("Speech model unavailable")
+                    FridayTrace.event(this, TraceSource.WAKE, TraceEvent.MODEL_CHECK, 1L)
+                    stage = 3L
+                    if (!MicrophoneRecoveryPolicy.available(audio.mode == AudioManager.MODE_NORMAL, recordingCount())) requestYield(16L)
+                    if (!stop.get() && !yielded.get()) listen(wake, asr, resuming)
+                }
+                if (stop.get() || discontinuity.get()) break
+                if (yielded.get()) {
+                    // listen() has closed recorder, queue, models and acoustic evidence before this point.
+                    report.micYields++
+                    report.estimatedQueueMillis = 0
+                    report.write(WakeTrialState.BUSY)
+                    retryDelay = MicrophoneRecoveryPolicy.nextDelay(retryDelay, SystemClock.elapsedRealtime() - attemptStart)
+                    nextAttemptAt = SystemClock.elapsedRealtime() + retryDelay
+                    deadRecorder.set(false)
+                    resuming = true
+                    continue
+                }
+                if (deadRecorder.get() && deadRecoveries++ == 0) {
                     report.discontinuities++
                     report.write(WakeTrialState.RECOVERING)
                     publish("Reconnecting microphone")
-                    Thread.sleep(200)
-                    if (!stop.get() && audio.mode == AudioManager.MODE_NORMAL &&
-                        thermal.currentThermalStatus < PowerManager.THERMAL_STATUS_SEVERE &&
-                        checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                        deadRecorder.set(false)
-                        listen(wake, asr)
-                    }
+                    nextAttemptAt = SystemClock.elapsedRealtime() + 200L
+                    deadRecorder.set(false)
+                    resuming = true
+                    continue
                 }
-                if (deadRecorder.get() && !stop.get()) end("Microphone disconnected — restart Friday", WakeTrialState.BUSY)
+                if (deadRecorder.get()) end("Microphone disconnected — restart Friday", WakeTrialState.BUSY)
+                break
             }
         } catch (e: Exception) {
             FridayTrace.exception(this, TraceSource.WAKE, e, stage)
@@ -145,7 +208,7 @@ class BackgroundWakeService : Service() {
         }
     }
 
-    private fun listen(wake: File, asr: File) {
+    private fun listen(wake: File, asr: File, resuming: Boolean) {
         captureEnding.set(false)
         val init = SystemClock.elapsedRealtime()
         val detector = StreamingKeyword(wake, WakeCalibrationStore(this).threshold())
@@ -156,27 +219,50 @@ class BackgroundWakeService : Service() {
         var history = PcmRing(WakeCaptureWindow.SAMPLES)
         var reader: Thread? = null
         var recorder: AudioRecord? = null
+        var recordListener: AudioManager.AudioRecordingCallback? = null
         try {
-            if (stop.get() || minimum <= 0) return
+            if (stop.get() || yielded.get() || minimum <= 0) return
             // A non-matching synthetic control at a personalized threshold is diagnostic, not a new wake.
             AcousticControl.check(this, TraceSource.WAKE, null, listOf(detector))
             val mic = AudioRecord(MediaRecorder.AudioSource.MIC, 16000,
                 AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minimum, 6400))
             recorder = mic
             activeRecorder.set(mic)
-            check(mic.state == AudioRecord.STATE_INITIALIZED && !stop.get())
-            mic.registerAudioRecordingCallback(mainExecutor, recordListener)
-            mic.startRecording()
+            check(mic.state == AudioRecord.STATE_INITIALIZED)
+            if (stop.get() || yielded.get()) return
+            val listener = object : AudioManager.AudioRecordingCallback() {
+                override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>) {
+                    if (activeRecorder.get() === mic && !captureEnding.get() && configs.any { it.isClientSilenced }) {
+                        FridayTrace.event(this@BackgroundWakeService, TraceSource.WAKE, TraceEvent.MIC_SILENCED)
+                        requestYield(17L)
+                    }
+                }
+            }
+            recordListener = listener
+            mic.registerAudioRecordingCallback(mainExecutor, listener)
+            try { mic.startRecording() } catch (e: IllegalStateException) {
+                if (yielded.get() || !MicrophoneRecoveryPolicy.available(audio.mode == AudioManager.MODE_NORMAL, recordingCount())) {
+                    requestYield(16L); return
+                }
+                throw e
+            }
+            if (stop.get() || yielded.get()) return
             check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING)
             FridayTrace.event(this, TraceSource.WAKE, TraceEvent.MIC_READY, maxOf(minimum, 6400).toLong(), MediaRecorder.AudioSource.MIC.toLong(), (mic.activeRecordingConfiguration?.isClientSilenced == true).bit())
-            if (mic.activeRecordingConfiguration?.isClientSilenced == true) { FridayTrace.event(this, TraceSource.WAKE, TraceEvent.MIC_SILENCED); return }
+            if (mic.activeRecordingConfiguration?.isClientSilenced == true) {
+                FridayTrace.event(this, TraceSource.WAKE, TraceEvent.MIC_SILENCED)
+                requestYield(17L); return
+            }
+            if (recordingCount() > 1) { requestYield(16L); return }
+            if (resuming) report.micResumes++
+            lastEvent = "Awaiting wake phrase"
             report.write(WakeTrialState.LISTENING)
             publish("Listening for Hey Friday")
             reader = Thread({ capture(mic) }, "friday-wake-capture").also { it.start() }
             var streamOrigin = -1L
             var heartbeat = SystemClock.elapsedRealtime()
             var traceHeartbeat = heartbeat
-            while (!stop.get() && !deadRecorder.get()) {
+            while (!stop.get() && !yielded.get() && !deadRecorder.get()) {
                 val frame = frames.poll(150, TimeUnit.MILLISECONDS) ?: continue
                 try {
                     if (streamOrigin < 0) streamOrigin = frame.firstSample
@@ -212,11 +298,11 @@ class BackgroundWakeService : Service() {
                     publish(if (personalHit) "Personal wake — say command now" else "Wake detected — listening")
                     if (unlockedInteractive()) {
                         val result = commandTrial(asr, history, nativeHit, frame.firstSample + frame.data.size, personalHit)
-                        if (stop.get() || deadRecorder.get()) break
+                        if (stop.get() || yielded.get() || deadRecorder.get()) break
                         if (result != null) report.previews++
                         val direct = result?.direct
                         val requested = !personalHit && direct != null && session != null && session == actionSession &&
-                            !stop.get() && !deadRecorder.get() && !discontinuity.get() && unlockedInteractive() &&
+                            !stop.get() && !yielded.get() && !deadRecorder.get() && !discontinuity.get() && unlockedInteractive() &&
                             audio.mode == AudioManager.MODE_NORMAL && frames.size <= 25 &&
                             checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
                             sendAction(direct, session)
@@ -243,7 +329,7 @@ class BackgroundWakeService : Service() {
             haltRecorder()
             reader?.join(1000)
             if (reader?.isAlive == true) stop.set(true)
-            try { recorder?.unregisterAudioRecordingCallback(recordListener) } catch (_: RuntimeException) { }
+            try { recordListener?.let { recorder?.unregisterAudioRecordingCallback(it) } } catch (_: RuntimeException) { }
             FridayTrace.event(this, TraceSource.WAKE, TraceEvent.KWS_SUMMARY, *detector.traceValues())
             try { recorder?.release() } finally { try { detector.close() } finally { personal?.close() } }
             history.clear()
@@ -340,7 +426,7 @@ class BackgroundWakeService : Service() {
                 val deadline = SystemClock.elapsedRealtime() + 10_000
                 var expected = nextSample
                 var prepareFrames = 0
-                while (!stop.get() && !deadRecorder.get() && SystemClock.elapsedRealtime() < deadline && unlockedInteractive()) {
+                while (!stop.get() && !yielded.get() && !deadRecorder.get() && SystemClock.elapsedRealtime() < deadline && unlockedInteractive()) {
                     val frame = frames.poll(150, TimeUnit.MILLISECONDS) ?: continue
                     try {
                         if (frame.firstSample != expected) {
@@ -441,6 +527,7 @@ class BackgroundWakeService : Service() {
         terminal.set(state)
         publish(reason)
         stop.set(true)
+        availability.offer(Unit)
         haltRecorder()
     }
 
@@ -452,9 +539,11 @@ class BackgroundWakeService : Service() {
     override fun onDestroy() {
         FridayTrace.event(this, TraceSource.WAKE, TraceEvent.DESTROY)
         stop.set(true)
+        availability.offer(Unit)
         haltRecorder()
         if (worker != null) {
             audio.removeOnModeChangedListener(modeListener)
+            audio.unregisterAudioRecordingCallback(availabilityListener)
             thermal.removeThermalStatusListener(thermalListener)
         }
         stopForeground(STOP_FOREGROUND_REMOVE)

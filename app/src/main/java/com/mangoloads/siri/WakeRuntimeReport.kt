@@ -17,6 +17,8 @@ internal class WakeRuntimeReport(private val context: Context) {
     var actionRequests = 0L
     var personalProfile = false
     var personalDetections = 0L
+    var micYields = 0L
+    var micResumes = 0L
 
     private var lastTraceState: WakeTrialState? = null
     private var lastTraceAt = 0L
@@ -38,6 +40,8 @@ $nonQuietFrames
 $actionRequests
 ${if (personalProfile) 1 else 0}
 $personalDetections
+$micYields
+$micResumes
 """
         try {
             val stream = file.startWrite()
@@ -51,7 +55,7 @@ $personalDetections
     fun readSummary(): String {
         return try {
             val lines = file.openRead().use { it.readNBytes(256).decodeToString().trim().split('\n') }
-            require(lines.size == 6 || lines.size == 9 || lines.size == 11)
+            require(lines.size in setOf(6, 9, 11, 13))
             val state = WakeTrialState.valueOf(lines[0])
             val time = lines[1].toLong()
             val now = SystemClock.elapsedRealtime()
@@ -60,7 +64,8 @@ $personalDetections
             "Wake trial last event: ${state.label} ($age); detections ${counts[0]}; accepted previews ${counts[1]}; " +
                 "continuity losses ${counts[2]}; queued audio estimate ${counts[3]} ms" +
                 (if (counts.size >= 7) "; audio frames ${counts[4]}; non-quiet frames ${counts[5]}; action requests ${counts[6]}" else "") +
-                if (counts.size == 9) "; personal profile ${counts[7] == 1L}; personal detections ${counts[8]}" else ""
+                (if (counts.size >= 9) "; personal profile ${counts[7] == 1L}; personal detections ${counts[8]}" else "") +
+                if (counts.size == 11) "; microphone yields ${counts[9]}; resumes ${counts[10]}" else ""
         } catch (_: Exception) {
             "Wake trial last event unavailable"
         }

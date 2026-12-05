@@ -55,6 +55,7 @@ internal object HandsFreeTrial {
         val keyguard = context.getSystemService(KeyguardManager::class.java) ?: return false
         if (keyguard.isDeviceLocked || keyguard.isKeyguardLocked ||
             context.getSystemService(PowerManager::class.java)?.isInteractive != true ||
+            context.getSystemService(android.media.AudioManager::class.java)?.mode != android.media.AudioManager.MODE_NORMAL ||
             context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             FridayTrace.event(context, TraceSource.ACTION, TraceEvent.ACTION_BLOCK, 4L); return false
         }

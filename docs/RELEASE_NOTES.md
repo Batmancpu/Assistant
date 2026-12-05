@@ -1,8 +1,8 @@
-Friday v0.0.31 — microphone priority and wake-command handoff
+Friday v0.0.32 — cooperative microphone recovery
 
-- Manual listening and system assistant activation now both revoke the previous wake action session, stop background capture and wait for its kernel microphone lease to release before opening a recorder. If the previous hands-free trial was actually running, successful manual cleanup can resume it with a fresh one-shot permit. Hard OFF, explicit stop, missing permissions, calls, foreground loss or failed cleanup prevent resume.
-- Speech-end detection uses bounded, DC-corrected frame RMS instead of a single peak sample while retaining native endpoint and stable final grammar requirements.
-- Native KWS plus exact independently decoded standalone wake and stable silence can enter a fresh command stream. No-pause full-wake recognition is still supported. Personal acoustic-only wake remains preview-only; the direct trial is still limited to verified timers and brightness.
-- Thin APK: compatible models are retained, no model weights included. Full installer v0.0.29 and recovery ZIPs in v0.0.30 remain available.
+- The explicitly enabled foreground wake service yields on Android audio-mode changes, own-recorder silencing and observed concurrent recording. It releases the microphone, kernel lease, native models and all pending recognition evidence before waiting.
+- While paused, a coalesced recording/mode callback and bounded slow availability check allow it to reopen only after Android reports normal audio mode and no active recording sessions. Repeated collisions back off; hard OFF, explicit stop, permission revocation, thermal and memory limits remain terminal. No background foreground-service launch, new permissions, package identity logging or raw audio persistence.
+- Diagnostics distinguish microphone yields and resumes. Old pending direct actions also check normal audio mode in the main-process receiver.
+- Thin update: no unchanged weights; full installer v0.0.29 and separate recovery ZIPs v0.0.30.
 
-Automated tests do not establish ColorOS microphone routing, physical recognition accuracy, false-wake rate or external-app coexistence.
+This is cooperative Android API recovery, not guaranteed simultaneous recording or a dedicated brrBoard IPC handshake. ColorOS behavior with the keyboard, calls and camera still needs physical verification.

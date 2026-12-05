@@ -840,7 +840,19 @@ open class MainActivity : Activity() {
         val action: String
         val run: () -> Unit
         when (step) {
-            0 -> { title = "Prepare offline models"; body = "Friday verifies the included speech models. No internet is needed. Existing models are kept."; action = if (importing) "Preparing…" else "Prepare models"; run = { if (bootstrapAvailable) provisionBundledModels() else choosePack(201) } }
+            0 -> {
+                title = "Prepare offline models"
+                val asrMissing = vault.installed() == null
+                body = if (bootstrapAvailable) "Friday verifies the included speech models. Existing models are kept."
+                    else if (asrMissing) "Choose the compatible speech model ZIP from the project's recovery release. Do not extract it."
+                    else "Choose the compatible Hey Friday wake model ZIP. Existing speech model is kept."
+                action = if (importing) "Preparing…" else if (bootstrapAvailable) "Prepare models" else if (asrMissing) "Choose speech model ZIP" else "Choose wake model ZIP"
+                run = {
+                    if (bootstrapAvailable) provisionBundledModels()
+                    else if (asrMissing) pickedPack?.let { importModel(it) } ?: choosePack(201)
+                    else pickedWakePack?.let { importModel(it, wake = true) } ?: choosePack(202)
+                }
+            }
             1 -> { title = "Allow microphone"; body = "Friday needs the microphone to hear your commands and train Hey Friday. Audio stays on this device."; action = "Allow microphone"; run = { openCapability(FridayCapability.MICROPHONE) } }
             2 -> { title = "Default assistant"; body = "Choose Friday as your digital assistant. If the Android screen does not offer a choice, return here and try the next supported settings route."; action = "Choose Friday"; run = { requestAssistantRole() } }
             3 -> { title = "Enable notifications"; body = "Notifications show background wake status and deliver timer and reminder alerts."; action = "Allow notifications"; run = { openCapability(FridayCapability.NOTIFICATIONS) } }
@@ -994,6 +1006,12 @@ open class MainActivity : Activity() {
         when (requestCode) {
             201 -> pickedPack = selected
             202 -> pickedWakePack = selected
+        }
+        if (canUseFriday() && selected != null && !importing && !workerActive && power.enabled && !thermallyLimited) {
+            when (requestCode) {
+                201 -> if (vault.installed() == null) { importModel(selected); return }
+                202 -> if (wakeVault.installed() == null) { importModel(selected, wake = true); return }
+            }
         }
         if (canUseFriday()) renderModel()
     }

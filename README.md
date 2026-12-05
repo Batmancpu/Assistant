@@ -2,8 +2,20 @@
 
 <img src="branding/friday/friday_readme.png" width="128" alt="Friday glass sphere" />
 
-Friday by Mangaloads is an offline English Android voice assistant for the Oppo Reno 10 5G and ColorOS 15. Install the [latest signed APK](https://github.com/Batmancpu/Assistant/releases/latest), or add `https://github.com/Batmancpu/Assistant` to Obtainium. The package is `com.mangoloads.siri`. The old `com.mangoloads.assistant` benchmark is a separate app and has no automatic data migration.
+Friday by Mangaloads is an offline English Android voice assistant for Android 15 ARM64, with Oppo Reno 10 5G / ColorOS 15 as the reference device. No account, cloud inference or INTERNET permission. Package: `com.mangoloads.siri`.
 
-The Phase 2 installation APK bundles ASR and Hey Friday. Friday verifies and provisions them at first launch. You do not need a ZIP or earlier APK. The latest identity release remains self-contained until the owner confirms successful installation and model provisioning. The [v0.0.21 full recovery APK](https://github.com/Batmancpu/Assistant/releases/tag/v0.0.21) remains available. See [canonical visual identity](docs/FRIDAY_VISUAL_IDENTITY.md).
+## Install once, update normally
 
-Start with About Friday → Device checks for the [Oppo checklist](docs/DEVICE_ACCEPTANCE.md). See the [Phase 2 directive](docs/FRIDAY_PHASE_2.md), [engineering](docs/ENGINEERING.md) and [model provenance](docs/MODELS.md).
+**New installations:** [Download the full v0.0.29 installer (100.69 MB)](https://github.com/Batmancpu/Assistant/releases/download/v0.0.29/Friday-0.0.29-arm64.apk). Open Friday and complete offline model provisioning **before** updating. Both speech and Hey Friday models are installed into private storage.
+
+**Existing installations with both models ready:** add `https://github.com/Batmancpu/Assistant` to Obtainium, or [download the latest signed APK](https://github.com/Batmancpu/Assistant/releases/latest). Routine releases omit unchanged model weights. Install over the existing app; do not uninstall or clear storage. Same package and signing certificate. The APK is still a complete application binary, not a binary delta.
+
+### Offline recovery / installed the latest APK first?
+
+Download the two matching recovery ZIPs (do not extract them): [speech model](https://github.com/Batmancpu/Assistant/releases/download/v0.0.30/Friday-ASR-zipformer2-en-v2.zip) and [wake model](https://github.com/Batmancpu/Assistant/releases/download/v0.0.30/Friday-KWS-gigaspeech-en-v1.zip). In Friday, select the requested ZIP through the Android file picker, then select the other when prompted. Model files and metadata are verified before installation. If already on a newer version, do not downgrade or uninstall to recover models.
+
+Full installer and recovery assets remain pinned for this model revision. A future incompatible model change requires a new full installer and updated recovery links. The old `com.mangoloads.assistant` benchmark is a different app.
+
+## Current status
+
+Background wake and device commands are still undergoing physical testing. See [device acceptance](docs/DEVICE_ACCEPTANCE.md), [engineering](docs/ENGINEERING.md), [model provenance](docs/MODELS.md), [open-source implementation audit](docs/OPEN_SOURCE_IMPLEMENTATION_AUDIT.md) and [canonical visual identity](docs/FRIDAY_VISUAL_IDENTITY.md).

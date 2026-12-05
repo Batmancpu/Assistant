@@ -11,7 +11,7 @@ fetch() {
   mv "$dest.tmp" "$dest"
 }
 fetch https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-2.0.3.aar app/libs/sherpa-onnx-2.0.3.aar 4c766e2e74c9d33d595338c21fe3b305c73ba45d47e96a235675c33142a2ec50
-[[ "$MODEL_PACK" == Friday-ASR-* || "$BOOTSTRAP_MODELS" == 1 ]] || exit 0
+# Fetch exact model inputs for acoustic CI even for thin releases.
 mkdir -p build/model-payload
 base=https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-2023-06-26/resolve/672fbf1b30579d6585301139bb363f42a0ad4a24
 fetch "$base/encoder-epoch-99-avg-1-chunk-16-left-128.int8.onnx" build/model-payload/encoder.onnx 563fde436d16cf7607cf408cd6b30909819d03162652ef389c2450ced3f45ac1

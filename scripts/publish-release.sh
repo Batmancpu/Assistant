@@ -7,6 +7,7 @@ out="$PWD/build/release"
 apk="$out/$APK_NAME"
 files=("$APK_NAME" eigen-5.0.1.tar.gz SHA256SUMS.txt BUILD-PROVENANCE.txt)
 if [[ -n "$MODEL_PACK" ]]; then files+=("$MODEL_PACK"); fi
+if [[ "${RECOVERY_PACKS:-0}" == 1 ]]; then files+=("Friday-ASR-zipformer2-en-v2.zip" "Friday-KWS-gigaspeech-en-v1.zip"); fi
 tag="$TAG"
 bash scripts/check-release-apk.sh "$apk" signed
 (cd "$out" && sha256sum -c SHA256SUMS.txt)
@@ -42,13 +43,14 @@ fi
 # Verify the actual remotely published asset bytes and metadata, not just local build output.
 gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > "$out/release.json"
 test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$GITHUB_SHA"
-python3 - "$out/release.json" "$out" "$TAG" "$APK_NAME" "$MODEL_PACK" <<'PY'
+python3 - "$out/release.json" "$out" "$TAG" "$APK_NAME" "$MODEL_PACK" "${RECOVERY_PACKS:-0}" <<'PY'
 import sys,json,pathlib,hashlib
 r=json.load(open(sys.argv[1])); p=pathlib.Path(sys.argv[2])
-tag, apk_name, model_pack = sys.argv[3:]
+tag, apk_name, model_pack, recovery = sys.argv[3:]
 assert r['tag_name']==tag and not r['draft'] and not r['prerelease'], r['tag_name']
 expected={apk_name,'eigen-5.0.1.tar.gz','SHA256SUMS.txt','BUILD-PROVENANCE.txt'}
 if model_pack: expected.add(model_pack)
+if recovery == '1': expected.update({'Friday-ASR-zipformer2-en-v2.zip', 'Friday-KWS-gigaspeech-en-v1.zip'})
 assets={a['name']:a for a in r['assets']}
 assert set(assets)==expected, list(assets)
 for n,a in assets.items():

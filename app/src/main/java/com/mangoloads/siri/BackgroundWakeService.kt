@@ -335,7 +335,8 @@ class BackgroundWakeService : Service() {
                     val seed = retained.copyOf(count)
                     try { engine.accept(seed) } finally { seed.fill(0f) }
                 }
-                val gate = SemanticEndpointer()
+                var gate = SemanticEndpointer()
+                var verifiedIsolatedWake = false
                 val deadline = SystemClock.elapsedRealtime() + 10_000
                 var expected = nextSample
                 var prepareFrames = 0
@@ -348,23 +349,34 @@ class BackgroundWakeService : Service() {
                         expected += frame.data.size
                         countFrame(frame)
                         engine.accept(frame.data)
-                        gate.frame(frame.data.maxOf { abs(it) })
+                        gate.frame(frame.data)
                         if (++prepareFrames % 5 == 0) {
                             val raw = engine.text()
-                            gate.prepare(if (personalOnly) raw else WakeTrialCommand.fullCommand(raw) ?: WakeTail.command(raw), 100)
+                            gate.prepare(WakeTrialCommand.trialText(raw, personalOnly, verifiedIsolatedWake), 100)
                         }
                         val endpoint = engine.endpoint()
+                        // Support a separately spoken native wake phrase without finalizing it as a command.
+                        // Exact independent ASR wake + stable silence is required before a fresh command stream.
+                        if (!personalOnly && !verifiedIsolatedWake && gate.stableQuietEndpoint(endpoint, 600) &&
+                            WakeTrialCommand.isWakeOnly(engine.text())) {
+                            verifiedIsolatedWake = true
+                            engine.nextUtterance()
+                            gate = SemanticEndpointer()
+                            prepareFrames = 0
+                            publish("Wake detected — say command now")
+                            continue
+                        }
                         if (prepareFrames % 50 == 0 || gate.mayFinish(endpoint)) {
                             FridayTrace.event(this, TraceSource.WAKE, TraceEvent.ENDPOINT, *gate.traceValues(endpoint))
                             FridayTrace.event(this, TraceSource.WAKE, TraceEvent.ASR_SUMMARY, *engine.traceValues())
                         }
                         if (gate.mayFinish(endpoint)) {
                             val raw = engine.text()
-                            val full = if (personalOnly) null else WakeTrialCommand.fullCommand(raw)
-                            val parsed = gate.stableFinal(if (personalOnly) raw else full ?: WakeTail.command(raw), endpoint)
-                            FridayTrace.event(this, TraceSource.WAKE, TraceEvent.FINAL, raw.isNotBlank().bit(), (parsed != null).bit(), (parsed != null).bit(), (full != null).bit())
+                            val full = !personalOnly && (verifiedIsolatedWake || WakeTrialCommand.fullCommand(raw) != null)
+                            val parsed = gate.stableFinal(WakeTrialCommand.trialText(raw, personalOnly, verifiedIsolatedWake), endpoint)
+                            FridayTrace.event(this, TraceSource.WAKE, TraceEvent.FINAL, raw.isNotBlank().bit(), (parsed != null).bit(), (parsed != null).bit(), full.bit())
                             if (parsed == null) return null
-                            return TrialResult(if (!personalOnly && full != null) WakeTrialCommand.from(parsed) else null)
+                            return TrialResult(WakeTrialCommand.directAfterWake(raw, parsed, personalOnly, verifiedIsolatedWake))
                         }
                     } finally {
                         frame.data.fill(0f)

@@ -21,11 +21,26 @@ internal object HandsFreeTrial {
 
     fun begin(context: Context): String? {
         val token = UUID.randomUUID().toString()
-        return token.takeIf { prefs(context).edit().putString("session", token).putLong("last-issue", 0).remove("outcome").commit() }
+        return token.takeIf { prefs(context).edit().putString("session", token).putLong("last-issue", 0).remove("outcome").remove("manual-resume").commit() }
     }
 
     fun revoke(context: Context) {
-        prefs(context).edit().remove("session").remove("last-issue").commit()
+        prefs(context).edit().remove("session").remove("last-issue").remove("manual-resume").commit()
+    }
+
+    /** Revoke old wake action authority before yielding the recorder. A resume permit is one-shot. */
+    fun pauseForManual(context: Context, wasRunning: Boolean): String? {
+        val p = prefs(context)
+        val permit = if (wasRunning && p.getString("session", null) != null) UUID.randomUUID().toString() else null
+        val editor = p.edit().remove("session").remove("last-issue").remove("manual-resume")
+        if (permit != null) editor.putString("manual-resume", permit)
+        return permit.takeIf { editor.commit() }
+    }
+
+    fun consumeManualResume(context: Context, permit: String?): Boolean {
+        val p = prefs(context)
+        if (!ManualWakeResumePolicy.matches(permit, p.getString("manual-resume", null))) return false
+        return p.edit().remove("manual-resume").commit()
     }
 
     fun consume(context: Context, session: String?, issued: Long): Boolean {
@@ -74,6 +89,13 @@ internal object HandsFreeTrial {
         }
         return "Hands-free last action: " + (outcome?.label ?: "none recorded")
     }
+}
+
+internal object ManualWakeResumePolicy {
+    fun matches(permit: String?, stored: String?): Boolean = permit != null && permit == stored
+    fun eligible(acquired: Boolean, waiting: Boolean, visible: Boolean, enabled: Boolean,
+                 permitted: Boolean, normalAudio: Boolean, cool: Boolean): Boolean =
+        acquired && waiting && visible && enabled && permitted && normalAudio && cool
 }
 
 class WakeActionReceiver : BroadcastReceiver() {

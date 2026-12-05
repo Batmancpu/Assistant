@@ -8,10 +8,28 @@ internal class SemanticEndpointer {
     private var stableMillis = 0
     private var partial = ""
     private var candidate: NativeCommand? = null
+    private var noiseFloor = 0.003
 
     fun frame(peak: Float) {
         quietMillis = if (peak < 0.012f) (quietMillis + 20).coerceAtMost(3000) else 0
     }
+
+    /** Use energy across the complete PCM frame instead of a single noisy sample.
+     * Native endpoint and stable final semantics remain independently mandatory. */
+    fun frame(samples: FloatArray) {
+        if (samples.size != 320 || samples.any { !it.isFinite() }) { quietMillis = 0; return }
+        var sum = 0.0
+        var squares = 0.0
+        for (v in samples) { sum += v; squares += v * v }
+        val mean = sum / samples.size
+        val rms = kotlin.math.sqrt((squares / samples.size - mean * mean).coerceAtLeast(0.0))
+        val quiet = rms < (noiseFloor * 2.5).coerceIn(0.004, 0.012)
+        if (quiet) noiseFloor = (noiseFloor * 0.98 + rms * 0.02).coerceIn(0.0015, 0.0048)
+        quietMillis = if (quiet) (quietMillis + 20).coerceAtMost(3000) else 0
+    }
+
+    fun stableQuietEndpoint(nativeEndpoint: Boolean, minimumMillis: Int): Boolean =
+        nativeEndpoint && stableMillis >= 100 && quietMillis >= minimumMillis
 
     fun prepare(text: String, intervalMillis: Int) {
         val normalized = text.trim().lowercase(Locale.ROOT)

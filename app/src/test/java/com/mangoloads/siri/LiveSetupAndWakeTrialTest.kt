@@ -53,6 +53,31 @@ class LiveSetupAndWakeTrialTest {
         assertFalse(WakeTrialCommand("brightness", 0).valid())
     }
 
+    @Test fun exactIsolatedWakeSupportsFreshCommandButPersonalPreviewCannotDispatch() {
+        val raw = "increase the brightness"
+        val parsed = NativeCommandParser.parse(raw)!!
+        assertTrue(WakeTrialCommand.isWakeOnly("Hey Friday!"))
+        assertFalse(WakeTrialCommand.isWakeOnly("Friday"))
+        assertFalse(WakeTrialCommand.isWakeOnly("Hey Friday open files"))
+        assertFalse(WakeTrialCommand.isWakeOnly("don't hey Friday"))
+        assertEquals(raw, WakeTrialCommand.trialText(raw, false, true))
+        assertEquals(WakeTrialCommand("brightness_up", 0), WakeTrialCommand.directAfterWake(raw, parsed, false, true))
+        assertNull(WakeTrialCommand.directAfterWake(raw, parsed, false, false))
+        assertNull(WakeTrialCommand.directAfterWake(raw, parsed, true, true))
+        assertNull(WakeTrialCommand.directAfterWake(raw, NativeCommand.Launch("files"), false, true))
+    }
+
+    @Test fun manualResumeRequiresOriginalPermitAndAllLiveGuards() {
+        assertFalse(ManualWakeResumePolicy.matches(null, null))
+        assertFalse(ManualWakeResumePolicy.matches("old", "new"))
+        assertTrue(ManualWakeResumePolicy.matches("one", "one"))
+        assertTrue(ManualWakeResumePolicy.eligible(true, true, true, true, true, true, true))
+        for (i in 0..6) {
+            val a = BooleanArray(7) { it != i }
+            assertFalse(ManualWakeResumePolicy.eligible(a[0], a[1], a[2], a[3], a[4], a[5], a[6]))
+        }
+    }
+
     @Test fun finalMustAgreeWithStablePartialAndRequestMustBeFresh() {
         val gate = SemanticEndpointer()
         repeat(50) { gate.frame(0f) }

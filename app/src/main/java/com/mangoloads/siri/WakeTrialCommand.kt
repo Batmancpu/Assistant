@@ -18,6 +18,17 @@ internal data class WakeTrialCommand(val kind: String, val value: Int) {
             return text.substring(prefix.range.last + 1).trim().takeIf { it.isNotEmpty() }
         }
 
+        /** A completed isolated wake must be exact; no aliases confer action authority. */
+        fun isWakeOnly(raw: String): Boolean =
+            Regex("^hey\\s+friday[,.!?;:]*$", RegexOption.IGNORE_CASE).matches(raw.trim())
+
+        fun trialText(raw: String, personalOnly: Boolean, verifiedIsolatedWake: Boolean): String =
+            if (personalOnly || verifiedIsolatedWake) raw else fullCommand(raw) ?: WakeTail.command(raw)
+
+        fun directAfterWake(raw: String, parsed: NativeCommand, personalOnly: Boolean,
+                            verifiedIsolatedWake: Boolean): WakeTrialCommand? =
+            if (personalOnly || (!verifiedIsolatedWake && fullCommand(raw) == null)) null else from(parsed)
+
         fun from(command: NativeCommand): WakeTrialCommand? = when (command) {
             is NativeCommand.Timer -> WakeTrialCommand("timer", command.seconds)
             is NativeCommand.Device -> when (command.control) {

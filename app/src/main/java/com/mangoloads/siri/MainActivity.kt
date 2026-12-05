@@ -868,7 +868,7 @@ open class MainActivity : Activity() {
         setupPrimary.setOnClickListener { if (canUseFriday()) run() }
     }
 
-    private fun startBackgroundTrial() {
+    private fun startBackgroundTrial(showStatus: Boolean = true) {
         FridayTrace.event(this, TraceSource.WAKE, TraceEvent.START)
         if (!canUseFriday() || !power.enabled || importing || workerActive || thermallyLimited) {
             FridayTrace.event(this, TraceSource.WAKE, TraceEvent.START_BLOCKED, canUseFriday().bit(), power.enabled.bit(), thermallyLimited.bit(), (workerActive || importing).bit(), permitted().bit()); return
@@ -884,7 +884,7 @@ open class MainActivity : Activity() {
         try {
             startForegroundService(Intent(this, BackgroundWakeService::class.java).setAction(BackgroundWakeService.START)
                 .putExtra("action-session", session))
-            status.text = "Hands-free trial requested. A validated personal profile can recognize an isolated wake phrase for preview only. Check the ongoing notification."
+            if (showStatus) status.text = "Hands-free trial requested. A validated personal profile can recognize an isolated wake phrase for preview only. Check the ongoing notification."
         } catch (_: RuntimeException) {
             HandsFreeTrial.revoke(this)
             status.text = "Android could not start background listening"
@@ -1234,19 +1234,22 @@ open class MainActivity : Activity() {
             renderSetup()
             return
         }
-        // Explicit foreground activation takes precedence over optional wake trial.
-        // Do not restart the trial automatically after the command.
-        FridayTrace.event(this, TraceSource.NATIVE, TraceEvent.STOP_REQUEST)
-        HandsFreeTrial.revoke(this)
-        stopService(Intent(this, BackgroundWakeService::class.java))
+        // All foreground activations use the same microphone handoff.
         start(waitForLease = true)
     }
+
+    @Suppress("DEPRECATION")
+    private fun wakeServiceRunning(): Boolean = try {
+        getSystemService(android.app.ActivityManager::class.java)?.getRunningServices(Int.MAX_VALUE)?.any {
+            it.service.packageName == packageName && it.service.className == BackgroundWakeService::class.java.name && it.foreground
+        } == true
+    } catch (_: RuntimeException) { false }
 
     private fun start(wakeTest: Boolean = false, drill: WakeEnrollment? = null, practice: Drill? = null,
         waitForLease: Boolean = false) {
         val source = if (waitForLease) TraceSource.NATIVE else if (wakeTest) TraceSource.WAKE else if (practice != null) TraceSource.TRAINING else TraceSource.MANUAL
         FridayTrace.event(this, source, TraceEvent.START)
-        if (!canUseFriday() || !power.enabled || thermallyLimited || workerActive || !permitted()) {
+        if (!canUseFriday() || !power.enabled || thermallyLimited || workerActive || importing || !permitted()) {
             FridayTrace.event(this, source, TraceEvent.START_BLOCKED, canUseFriday().bit(), power.enabled.bit(), thermallyLimited.bit(), workerActive.bit(), permitted().bit()); return
         }
         communications.clear()
@@ -1256,8 +1259,12 @@ open class MainActivity : Activity() {
         val manager = getSystemService(AudioManager::class.java) ?: run { status.text = "Audio manager unavailable"; return }
         gate.enable(true)
         val t = gate.activate() ?: return
-        // Acquire on the worker, not the UI thread. Explicit assistant activation
-        // has a short bounded wait for the stopped wake worker to release its lease.
+        // Revoke the previous action session and stop wake capture before every foreground entry.
+        // The file lease is the release acknowledgement, not an arbitrary sleep.
+        val resumePermit = HandsFreeTrial.pauseForManual(this, !wakeTest && drill == null && practice == null && wakeServiceRunning())
+        FridayTrace.event(this, source, TraceEvent.STOP_REQUEST)
+        stopService(Intent(this, BackgroundWakeService::class.java))
+        // Acquire on the worker, not the UI thread.
         var microphoneLease: MicrophoneLease? = null
         token = t; workerActive = true; button.text = "Cancel"; status.text = "Loading model…"
         renderModel()
@@ -1292,7 +1299,7 @@ open class MainActivity : Activity() {
             val cpuStart = SystemClock.currentThreadTimeMillis()
             var pss = 0L
             try {
-                val leaseDeadline = SystemClock.elapsedRealtime() + if (waitForLease) 2000L else 0L
+                val leaseDeadline = SystemClock.elapsedRealtime() + 3000L
                 do {
                     if (!gate.current(t) || !power.enabled || !permitted() || callMode(manager)) {
                         gate.suspend(StopReason.MIC_BUSY)
@@ -1300,7 +1307,7 @@ open class MainActivity : Activity() {
                         return@Thread
                     }
                     microphoneLease = MicrophoneLease.acquire(this)
-                    if (microphoneLease != null || !waitForLease || SystemClock.elapsedRealtime() >= leaseDeadline) break
+                    if (microphoneLease != null || SystemClock.elapsedRealtime() >= leaseDeadline) break
                     Thread.sleep(50)
                 } while (true)
                 FridayTrace.event(this, source, TraceEvent.LEASE, (microphoneLease != null).bit())
@@ -1433,7 +1440,7 @@ open class MainActivity : Activity() {
                     } else {
                         engine.accept(samples)
                     }
-                    endpointer.frame(frameLevel)
+                    endpointer.frame(samples)
                     val nativeEndpoint = engine.endpoint()
                     if (captured % 1600L == 0L) {
                         val partial = engine.text()
@@ -1588,7 +1595,15 @@ open class MainActivity : Activity() {
                                     "Stopped — no action executed"
                                 }
                             }
-                        }
+                            // Resume only the previously active trial, after capture cleanup and a fresh permit.
+                            val resume = HandsFreeTrial.consumeManualResume(this@MainActivity, resumePermit)
+                            if (resume && ManualWakeResumePolicy.eligible(microphoneLease != null,
+                                    gate.snapshot().state == AudioState.WAITING, canUseFriday(), power.enabled,
+                                    permitted() && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED,
+                                    manager.mode == AudioManager.MODE_NORMAL, !thermallyLimited)) {
+                                startBackgroundTrial(showStatus = false)
+                            }
+                        } else HandsFreeTrial.consumeManualResume(this@MainActivity, resumePermit)
                     }
                 }
             }

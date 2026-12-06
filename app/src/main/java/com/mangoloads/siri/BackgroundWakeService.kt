@@ -10,6 +10,9 @@ import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.ComponentName
+import android.provider.Settings
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.AudioFormat
@@ -37,6 +40,8 @@ class BackgroundWakeService : Service() {
     private val captureEnding = AtomicBoolean(true)
     private val yielded = AtomicBoolean(false)
     private val availability = ArrayBlockingQueue<Unit>(1)
+    private val keyboardMic = KeyboardMicGate()
+    private var keyboardReceiverRegistered = false
     private val terminal = AtomicReference(WakeTrialState.STOPPED)
     private val activeRecorder = AtomicReference<AudioRecord?>()
     private val frames = ArrayBlockingQueue<Frame>(100)
@@ -62,6 +67,65 @@ class BackgroundWakeService : Service() {
             availability.offer(Unit)
         }
     }
+    /** Runtime-only receiver: OFF/absent Friday is never cold-started by the keyboard.
+     * Android shares the real sender UID/package, not a caller-supplied identity. */
+    private val keyboardReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val uid = sentFromUid
+            val pkg = sentFromPackage
+            val token = intent.getStringExtra("token").orEmpty()
+            val begin = intent.action == KeyboardMicGate.BEGIN
+            if (!KeyboardMicGate.tokenValid(token) || !trustedKeyboard(uid, pkg, intent.action != KeyboardMicGate.END)) {
+                if (begin && isOrderedBroadcast) resultCode = KeyboardMicGate.DENIED
+                return
+            }
+            val now = SystemClock.elapsedRealtime()
+            when (intent.action) {
+                KeyboardMicGate.BEGIN -> {
+                    if (!isOrderedBroadcast) return
+                    if (stop.get() || !KeyboardMicGate.fresh(intent.getLongExtra("issued", -1L), now)) {
+                        resultCode = KeyboardMicGate.DENIED; return
+                    }
+                    val grant = keyboardMic.begin(uid, token, now)
+                    if (grant == null) { resultCode = KeyboardMicGate.BUSY; return }
+                    requestYield(19L, deferStop = true)
+                    if (grant.wakeRelease == null) {
+                        resultCode = KeyboardMicGate.ACK
+                        return
+                    }
+                    val reply = goAsync()
+                    Thread({
+                        try {
+                            val released = grant.wakeRelease.await(1_500L, TimeUnit.MILLISECONDS)
+                            val owned = keyboardMic.owns(uid, token, SystemClock.elapsedRealtime())
+                            reply.resultCode = if (released && owned) KeyboardMicGate.ACK else KeyboardMicGate.BUSY
+                            if (!released || !owned) keyboardMic.end(uid, token)
+                        } catch (_: InterruptedException) {
+                            keyboardMic.end(uid, token)
+                            reply.resultCode = KeyboardMicGate.BUSY
+                        } finally {
+                            availability.offer(Unit)
+                            reply.finish()
+                        }
+                    }, "friday-keyboard-mic-ack").start()
+                }
+                KeyboardMicGate.RENEW -> if (KeyboardMicGate.fresh(intent.getLongExtra("issued", -1L), now)) {
+                    keyboardMic.renew(uid, token, now)
+                }
+                KeyboardMicGate.END -> if (keyboardMic.end(uid, token)) availability.offer(Unit)
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun trustedKeyboard(uid: Int, pkg: String?, selectedRequired: Boolean): Boolean = try {
+        if (uid < 0 || pkg != KeyboardMicGate.BOARD ||
+            packageManager.getPackageUid(KeyboardMicGate.BOARD, 0) != uid) false
+        else if (!selectedRequired) true
+        else ComponentName.unflattenFromString(Settings.Secure.getString(contentResolver,
+            Settings.Secure.DEFAULT_INPUT_METHOD).orEmpty())?.packageName == KeyboardMicGate.BOARD
+    } catch (_: Exception) { false }
+
     private data class Frame(val firstSample: Long, val data: FloatArray)
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -96,17 +160,24 @@ class BackgroundWakeService : Service() {
         audio.addOnModeChangedListener(mainExecutor, modeListener)
         audio.registerAudioRecordingCallback(availabilityListener, Handler(Looper.getMainLooper()))
         thermal.addThermalStatusListener(mainExecutor, thermalListener)
+        try {
+            registerReceiver(keyboardReceiver, IntentFilter().apply {
+                addAction(KeyboardMicGate.BEGIN); addAction(KeyboardMicGate.RENEW); addAction(KeyboardMicGate.END)
+            }, Manifest.permission.RECORD_AUDIO, null, Context.RECEIVER_EXPORTED)
+            keyboardReceiverRegistered = true
+        } catch (_: RuntimeException) { /* Generic Android contention recovery remains available. */ }
         worker = Thread(::runTrial, "friday-wake-decoder").also { it.start() }
         return START_NOT_STICKY
     }
 
-    private fun requestYield(reason: Long) {
+    private fun requestYield(reason: Long, deferStop: Boolean = false) {
         if (stop.get()) return
         if (yielded.compareAndSet(false, true)) {
             FridayTrace.event(this, TraceSource.WAKE, TraceEvent.STOP_REASON, reason)
             captureEnding.set(true)
             lastEvent = "Microphone yielded; waiting for availability"
-            haltRecorder()
+            // For the explicit handshake, the decoder owns stop/release and acknowledges only after cleanup.
+            if (!deferStop) haltRecorder()
         }
         availability.offer(Unit)
     }
@@ -127,7 +198,8 @@ class BackgroundWakeService : Service() {
             if (thermal.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE) {
                 end("Paused for thermal pressure", WakeTrialState.LIMITED); return false
             }
-            val available = MicrophoneRecoveryPolicy.available(audio.mode == AudioManager.MODE_NORMAL, recordingCount())
+            val keyboardWait = keyboardMic.remaining(SystemClock.elapsedRealtime())
+            val available = keyboardWait == 0L && MicrophoneRecoveryPolicy.available(audio.mode == AudioManager.MODE_NORMAL, recordingCount())
             val wait = notBefore - SystemClock.elapsedRealtime()
             if (available && wait <= 0) return !stop.get()
             if (!reported) {
@@ -137,7 +209,7 @@ class BackgroundWakeService : Service() {
                 publish("Microphone paused — will resume")
                 reported = true
             }
-            availability.poll(if (available) wait.coerceIn(1L, 15_000L) else 15_000L, TimeUnit.MILLISECONDS)
+            availability.poll(if (keyboardWait > 0) keyboardWait.coerceIn(1L, 8_000L) else if (available) wait.coerceIn(1L, 15_000L) else 15_000L, TimeUnit.MILLISECONDS)
         }
         return false
     }
@@ -153,23 +225,33 @@ class BackgroundWakeService : Service() {
                 yielded.set(false)
                 if (stop.get()) break
                 if (!MicrophoneRecoveryPolicy.available(audio.mode == AudioManager.MODE_NORMAL, recordingCount())) continue
-                val lease = MicrophoneLease.acquire(this)
-                FridayTrace.event(this, TraceSource.WAKE, TraceEvent.LEASE, (lease != null).bit())
-                if (lease == null) {
-                    // Another explicit Friday capture owns the lease: do not fight it.
-                    end("Microphone already in use by Friday", WakeTrialState.BUSY)
-                    break
-                }
+                if (!keyboardMic.reserveWake(SystemClock.elapsedRealtime())) continue
                 val attemptStart = SystemClock.elapsedRealtime()
-                lease.use {
-                    stage = 2L
-                    val models = WakeModelFiles(this)
-                    val wake = models.wake.installed()?.takeIf(models.wake::verify) ?: error("Wake model unavailable")
-                    val asr = models.asr.installed()?.takeIf(models.asr::verify) ?: error("Speech model unavailable")
-                    FridayTrace.event(this, TraceSource.WAKE, TraceEvent.MODEL_CHECK, 1L)
-                    stage = 3L
-                    if (!MicrophoneRecoveryPolicy.available(audio.mode == AudioManager.MODE_NORMAL, recordingCount())) requestYield(16L)
-                    if (!stop.get() && !yielded.get()) listen(wake, asr, resuming)
+                try {
+                    if (stop.get() || yielded.get() || keyboardMic.remaining(SystemClock.elapsedRealtime()) > 0) {
+                        requestYield(19L, deferStop = true)
+                    } else {
+                        val lease = MicrophoneLease.acquire(this)
+                        FridayTrace.event(this, TraceSource.WAKE, TraceEvent.LEASE, (lease != null).bit())
+                        if (lease == null) {
+                            end("Microphone already in use by Friday", WakeTrialState.BUSY)
+                            break
+                        }
+                        lease.use {
+                            stage = 2L
+                            val models = WakeModelFiles(this)
+                            val wake = models.wake.installed()?.takeIf(models.wake::verify) ?: error("Wake model unavailable")
+                            val asr = models.asr.installed()?.takeIf(models.asr::verify) ?: error("Speech model unavailable")
+                            FridayTrace.event(this, TraceSource.WAKE, TraceEvent.MODEL_CHECK, 1L)
+                            stage = 3L
+                            if (!MicrophoneRecoveryPolicy.available(audio.mode == AudioManager.MODE_NORMAL, recordingCount())) requestYield(16L)
+                            if (keyboardMic.remaining(SystemClock.elapsedRealtime()) > 0) requestYield(19L, deferStop = true)
+                            if (!stop.get() && !yielded.get()) listen(wake, asr, resuming)
+                        }
+                    }
+                } finally {
+                    // Both the recorder and kernel microphone lease have been cleaned up.
+                    keyboardMic.releaseWake()
                 }
                 if (stop.get() || discontinuity.get()) break
                 if (yielded.get()) {
@@ -550,6 +632,10 @@ class BackgroundWakeService : Service() {
         FridayTrace.event(this, TraceSource.WAKE, TraceEvent.DESTROY)
         stop.set(true)
         availability.offer(Unit)
+        if (keyboardReceiverRegistered) {
+            try { unregisterReceiver(keyboardReceiver) } catch (_: RuntimeException) {}
+            keyboardReceiverRegistered = false
+        }
         haltRecorder()
         if (worker != null) {
             audio.removeOnModeChangedListener(modeListener)

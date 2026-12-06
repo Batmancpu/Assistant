@@ -10,6 +10,7 @@
     <uses-permission android:name="android.permission.WRITE_SETTINGS"/>
     <queries>
         <package android:name="com.android.settings"/>
+        <package android:name="com.mangoloads.board"/>
         <intent><action android:name="android.app.role.action.REQUEST_ROLE"/></intent>
         <intent><action android:name="android.settings.VOICE_INPUT_SETTINGS"/></intent>
         <intent><action android:name="android.settings.MANAGE_DEFAULT_APPS_SETTINGS"/></intent>

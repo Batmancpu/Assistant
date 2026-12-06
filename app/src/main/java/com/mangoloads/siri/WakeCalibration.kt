@@ -36,13 +36,19 @@ internal class WakeCalibration(currentThreshold: Float = WakeThresholds.BASELINE
         return true
     }
 
+    fun validated(threshold: Float): Boolean {
+        val i = WakeThresholds.candidates.indexOf(threshold)
+        return finished && i >= 0 && positives[i] >= 4 && falsePositives[i] == 0
+    }
+
     fun eligibleThreshold(): Float? {
         if (!finished) return null
-        val chosen = WakeThresholds.candidates.indices.filter { it != currentIndex }
-            .maxWithOrNull(compareBy<Int> { practice[it] }.thenBy { WakeThresholds.candidates[it] }) ?: return null
-        if (practice[chosen] < practice[currentIndex] || positives[chosen] < 4 || falsePositives[chosen] != 0) return null
-        if (positives[chosen] < positives[currentIndex] || falsePositives[chosen] > falsePositives[currentIndex]) return null
-        if (positives[chosen] == positives[currentIndex] && falsePositives[chosen] == falsePositives[currentIndex]) return null
-        return WakeThresholds.candidates[chosen]
+        val chosen = WakeThresholds.candidates.indices.filter { i ->
+            i != currentIndex && practice[i] >= practice[currentIndex] && positives[i] >= 4 &&
+                falsePositives[i] == 0 && positives[i] >= positives[currentIndex] &&
+                falsePositives[i] <= falsePositives[currentIndex] &&
+                (positives[i] > positives[currentIndex] || falsePositives[i] < falsePositives[currentIndex])
+        }.maxWithOrNull(compareBy<Int> { positives[it] }.thenBy { practice[it] }.thenBy { WakeThresholds.candidates[it] })
+        return chosen?.let { WakeThresholds.candidates[it] }
     }
 }

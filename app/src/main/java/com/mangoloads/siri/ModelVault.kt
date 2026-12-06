@@ -57,9 +57,10 @@ internal class ModelVault(
     }
 
     fun install(input: InputStream, smokeTest: (File) -> Unit): File = synchronized(importLock) {
-        installed()?.let { return it }
+        installed()?.let { if (verify(it)) return it }
         check(root.isDirectory || root.mkdirs())
-        check(root.usableSpace >= MIN_IMPORT_SPACE) { "Insufficient model storage" }
+        val requiredSpace = if (revision.startsWith("gigaspeech-kws")) 24L * 1024 * 1024 else MIN_IMPORT_SPACE
+        check(root.usableSpace >= requiredSpace) { "Insufficient model storage" }
         // One app process owns imports. Clean leftovers from interrupted installations.
         File(root, ".incoming").deleteRecursively()
         val staging = File(root, ".incoming")
@@ -86,8 +87,14 @@ internal class ModelVault(
             }
             smokeTest(payload)
             val destination = File(root, revision)
-            if (destination.exists()) check(destination.deleteRecursively())
-            check(payload.renameTo(destination)) { "Could not commit model files" }
+            val previous = File(root, ".previous-$revision")
+            if (previous.exists()) check(previous.deleteRecursively())
+            if (destination.exists()) check(destination.renameTo(previous)) { "Could not stage existing model" }
+            if (!payload.renameTo(destination)) {
+                if (previous.exists()) check(previous.renameTo(destination)) { "Could not restore previous model" }
+                error("Could not commit model files")
+            }
+            previous.deleteRecursively()
             lastVerified = null
             return destination
         } finally {

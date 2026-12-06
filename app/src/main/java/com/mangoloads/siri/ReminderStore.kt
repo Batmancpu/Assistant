@@ -76,9 +76,10 @@ internal class ReminderStore(private val context: Context) {
         val due = existing.filter { !it.notified && it.epochMillis(zone) <= System.currentTimeMillis() }
         var current = existing
         if (due.isNotEmpty()) {
-            current = existing.map { if (it in due) it.copy(notified = true) else it }
-            store(current)
-            notifyDue(due.size)
+            if (notifyDue(due.size)) {
+                current = existing.map { if (it in due) it.copy(notified = true) else it }
+                store(current)
+            } else { schedule(existing.filterNot { it in due }); return@synchronized }
         }
         schedule(current)
     }
@@ -161,15 +162,18 @@ internal class ReminderStore(private val context: Context) {
         manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pending)
     }
 
-    private fun notifyDue(count: Int) {
-        if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
-        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+    private fun notifyDue(count: Int): Boolean {
+        if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        if (!manager.areNotificationsEnabled()) return false
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Friday reminders", NotificationManager.IMPORTANCE_DEFAULT))
+        if (manager.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) return false
         val open = PendingIntent.getActivity(context, 42, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         manager.notify(43, Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_friday_notification)
             .setContentTitle(if (count == 1) "Friday reminder due" else "$count Friday reminders due")
             .setContentText("Open Friday and unlock to see your reminder.")
             .setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true).setContentIntent(open).build())
+        return true
     }
 
     companion object {

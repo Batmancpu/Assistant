@@ -27,7 +27,8 @@ internal class AcousticCalibrationPanel(
     private val locateModel: () -> File?,
     private val locateAsr: () -> File?,
     private val report: (String) -> Unit,
-    private val completed: () -> Unit = {}
+    private val completed: () -> Unit = {},
+    private val released: () -> Unit = {}
 ) {
     private var dialog: AlertDialog? = null
     private var transcriptView: TextView? = null
@@ -45,11 +46,13 @@ internal class AcousticCalibrationPanel(
         var acousticSummary = "Personal acoustic candidate: not evaluated"
         var personalHits = 0
         var personalAttempts = 0
+        var personalSaved = false
         fun summary() = (if (liveCheck) "Live wake check: " else "Wake calibration: ") +
             stats.summary() + "; audio frames $frames; quiet frames $silentFrames; $acousticSummary; personal live hits $personalHits/$personalAttempts"
     }
 
     fun diagnostics() = lastDiagnostics
+    fun active() = operation != null
 
     fun begin(liveCheck: Boolean = false) {
         FridayTrace.event(activity, TraceSource.TRAINING, TraceEvent.TRAIN_START, liveCheck.bit(), (store.threshold() * 100).toLong())
@@ -128,8 +131,8 @@ internal class AcousticCalibrationPanel(
                 if (!liveCheck && run.finished && !work.cancelled.get()) {
                     val threshold = run.eligibleThreshold()
                     if (threshold != null) store.save(threshold)
-                    message = (if (threshold == null) "Training completed. Existing sensitivity retained." else "Training completed. Wake sensitivity updated.") + "\n" + counts.acousticSummary
-                    finished = true
+                    finished = counts.personalSaved || run.validated(threshold ?: store.threshold())
+                    message = (if (finished) "Wake validation passed." else "Samples completed, but wake validation did not pass. Retry training.") + "\n" + counts.acousticSummary
                 }
             } catch (e: Exception) { FridayTrace.exception(activity, TraceSource.TRAINING, e, 1L); message = "Training could not finish. Check microphone and retry." }
             catch (e: LinkageError) { FridayTrace.exception(activity, TraceSource.TRAINING, e, 1L); message = "Recognition runtime unavailable" }
@@ -142,12 +145,13 @@ internal class AcousticCalibrationPanel(
                     if (operation !== work) return@runOnUiThread
                     operation = null
                     lastDiagnostics = summary
-                    if (work.cancelled.get() || !allowed()) return@runOnUiThread
+                    if (work.cancelled.get() || !allowed()) { released(); return@runOnUiThread }
                     heard.text = ""
                     transcriptView = null
                     dialog?.dismiss(); dialog = null
                     report(if (liveCheck) "$result · wake hits ${counts.stats.positiveHits}/${counts.stats.positiveAttempts}; ASR matches ${counts.stats.asrMatches}" else result)
                     if (done) completed()
+                    released()
                 }
             }
         }, "friday-live-training").start()
@@ -339,7 +343,7 @@ internal class AcousticCalibrationPanel(
                                 if (!work.cancelled.get()) {
                                     val profile = personal.validatedProfile()
                                     if (profile != null) profile.use {
-                                        try { PersonalWakeStore(activity).save(it); counts.acousticSummary += "; encrypted profile saved" }
+                                        try { PersonalWakeStore(activity).save(it); counts.personalSaved = true; counts.acousticSummary += "; encrypted profile saved" }
                                         catch (_: Exception) { counts.acousticSummary += "; profile could not be saved" }
                                     } else counts.acousticSummary += "; previous profile retained"
                                 }
@@ -380,7 +384,7 @@ internal class AcousticCalibrationPanel(
         operation?.apply {
             FridayTrace.event(activity, TraceSource.TRAINING, TraceEvent.STOP_REQUEST)
             synchronized(this) { cancelled.set(true) }
-            try { recorder.get()?.stop() } catch (_: RuntimeException) {}
+            // Non-blocking reads notice cancellation; the worker owns stop/release.
         }
     }
 }

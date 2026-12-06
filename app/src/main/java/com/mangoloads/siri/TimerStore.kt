@@ -45,8 +45,8 @@ internal class TimerStore(private val context: Context) {
         val expired = timers.filter { !it.paused && it.remaining(now) == 0L }
         val active = timers - expired.toSet()
         if (expired.isNotEmpty()) {
-            save(active)
-            notifyElapsed(expired.size)
+            if (notifyElapsed(expired.size)) save(active)
+            else { schedule(active); return@synchronized }
         }
         schedule(active)
     }
@@ -112,15 +112,18 @@ internal class TimerStore(private val context: Context) {
         }
     }
 
-    private fun notifyElapsed(count: Int) {
-        if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
-        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+    private fun notifyElapsed(count: Int): Boolean {
+        if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        if (!manager.areNotificationsEnabled()) return false
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Friday timers", NotificationManager.IMPORTANCE_DEFAULT))
+        if (manager.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) return false
         val open = PendingIntent.getActivity(context, 31, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         manager.notify(32, Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_friday_notification)
             .setContentTitle(if (count == 1) "Friday timer finished" else "$count Friday timers finished")
             .setAutoCancel(true).setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(open).build())
+        return true
     }
 
     companion object {

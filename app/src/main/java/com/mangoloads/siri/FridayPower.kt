@@ -14,8 +14,8 @@ internal class FridayPower(private val context: Context) {
         val persisted = preferences.edit().putBoolean("manual-enabled", enabled).commit()
         FridayTrace.event(context, TraceSource.POWER, TraceEvent.POWER, enabled.bit(), persisted.bit())
         if (!enabled) {
-            HandsFreeTrial.revoke(context)
-            context.stopService(Intent(context, BackgroundWakeService::class.java))
+            WakeLifecycle.setWanted(context, false)
+            WakeLifecycle.suspend(context)
         }
         return persisted
     }
@@ -39,10 +39,20 @@ class FridayTileService : TileService() {
         if (power.enabled) {
             update(power.setEnabled(false))
         } else if (isLocked) {
-            unlockAndRun { update(power.setEnabled(true)) }
+            unlockAndRun { enableWake() }
         } else {
-            update(power.setEnabled(true))
+            enableWake()
         }
+    }
+
+    private fun enableWake() {
+        val saved = power.setEnabled(true) && WakeLifecycle.setWanted(this, true)
+        if (saved && !WakeLifecycle.resume(this)) {
+            val launch = android.app.PendingIntent.getActivity(this, 94, Intent(this, MainActivity::class.java),
+                android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+            startActivityAndCollapse(launch)
+        }
+        update(saved)
     }
 
     private fun update(persisted: Boolean = true) {
@@ -50,7 +60,8 @@ class FridayTileService : TileService() {
             label = "Friday"
             subtitle = when {
                 !persisted -> "Could not save state"
-                power.enabled -> "Manual listening allowed"
+                power.enabled && WakeLifecycle.running(this@FridayTileService) -> "Wake listening enabled"
+                power.enabled -> "Awake only · not listening"
                 else -> "Off"
             }
             state = if (power.enabled) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE

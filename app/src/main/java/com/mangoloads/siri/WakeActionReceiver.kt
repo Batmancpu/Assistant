@@ -139,7 +139,7 @@ internal object WakeCommandReview {
                 .setSmallIcon(R.drawable.ic_friday_notification).setContentTitle("Friday · Confirm command")
                 .setContentText(command.reviewLabel()).setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setTimeoutAfter(20_000L).setAutoCancel(true).addAction(action)
-                .setContentIntent(approve).build())
+                .build())
             android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
                 if (pending?.nonce == review.nonce) clear(context.applicationContext)
             }, 20_000L)

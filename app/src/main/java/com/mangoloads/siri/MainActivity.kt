@@ -78,7 +78,8 @@ open class MainActivity : Activity() {
         AcousticCalibrationPanel(this, { canUseFriday() && power.enabled && !thermallyLimited },
             { wakeVault.installed()?.takeIf(wakeVault::verify) },
             { vault.installed()?.takeIf(vault::verify) }, { message -> status.text = message },
-            { setupTrainingFinished = true; setupPrefs.edit().putBoolean("training-completed", true).apply(); renderSetup() })
+            { setupTrainingFinished = true; setupPrefs.edit().putBoolean("training-completed", true).apply(); renderSetup() },
+            { if (canUseFriday() && !workerActive && !importing) WakeLifecycle.resume(this) })
     }
     private val hardware by lazy { HardwareActions(this) }
     private val controls by lazy { NativeControls(this) }
@@ -111,6 +112,7 @@ open class MainActivity : Activity() {
             requestedPermissionCode = null
             requestedPermissions = emptySet()
             permissionInFlight = false
+            WakeLifecycle.suspend(this@MainActivity)
             suspendCapture("Phone locked")
             renderAccess()
         }
@@ -236,8 +238,8 @@ open class MainActivity : Activity() {
             setOnClickListener {
                 if (canUseFriday()) {
                     FridayTrace.event(this@MainActivity, TraceSource.WAKE, TraceEvent.STOP_REQUEST)
-                    HandsFreeTrial.revoke(this@MainActivity)
-                    stopService(Intent(this@MainActivity, BackgroundWakeService::class.java))
+                    WakeLifecycle.setWanted(this@MainActivity, false)
+                    WakeLifecycle.suspend(this@MainActivity)
                     status.text = "Background wake stopped. Manual listening is still available."
                 }
             }
@@ -262,6 +264,9 @@ open class MainActivity : Activity() {
                 if (canUseFriday()) {
                     HandsFreeTrial.revoke(this@MainActivity)
                     stopService(Intent(this@MainActivity, BackgroundWakeService::class.java))
+                    getSharedPreferences("friday-controls", MODE_PRIVATE).edit().putBoolean("personal-wake-direct", false).commit()
+                    setupTrainingFinished = false
+                    setupPrefs.edit().putBoolean("training-completed", false).apply()
                     acousticCalibration.reset()
                 }
             }
@@ -270,7 +275,11 @@ open class MainActivity : Activity() {
         layout.addView(status)
         powerButton = Button(this).apply {
             setOnClickListener {
-                if (canUseFriday() && !power.setEnabled(!power.enabled)) status.text = "Could not save Friday state"
+                if (canUseFriday()) {
+                    val enable = !power.enabled
+                    if (!power.setEnabled(enable)) status.text = "Could not save Friday state"
+                    else if (enable && WakeLifecycle.setWanted(this@MainActivity, true)) WakeLifecycle.resume(this@MainActivity)
+                }
             }
         }
         layout.addView(powerButton)
@@ -889,7 +898,7 @@ open class MainActivity : Activity() {
 
     private fun startBackgroundTrial(showStatus: Boolean = true) {
         FridayTrace.event(this, TraceSource.WAKE, TraceEvent.START)
-        if (!canUseFriday() || !power.enabled || importing || workerActive || thermallyLimited) {
+        if (!canUseFriday() || !power.enabled || importing || workerActive || thermallyLimited || acousticCalibration.active()) {
             FridayTrace.event(this, TraceSource.WAKE, TraceEvent.START_BLOCKED, canUseFriday().bit(), power.enabled.bit(), thermallyLimited.bit(), (workerActive || importing).bit(), permitted().bit()); return
         }
         if (vault.installed() == null || wakeVault.installed() == null) { status.text = "Offline models are not ready"; return }
@@ -899,16 +908,10 @@ open class MainActivity : Activity() {
         if (getSystemService(android.app.NotificationManager::class.java)?.areNotificationsEnabled() != true) {
             status.text = "Enable Friday notifications for background wake"; return
         }
-        if (showStatus && wakeServiceRunning()) { status.text = "Background listening is already enabled"; return }
-        val session = HandsFreeTrial.begin(this) ?: run { status.text = "Could not enable hands-free trial"; return }
-        try {
-            startForegroundService(Intent(this, BackgroundWakeService::class.java).setAction(BackgroundWakeService.START)
-                .putExtra("action-session", session))
-            if (showStatus) status.text = "Hands-free trial requested. Speak a command after Hey Friday. Personal wake commands show a confirmation unless you explicitly enable direct timers and brightness."
-        } catch (_: RuntimeException) {
-            HandsFreeTrial.revoke(this)
-            status.text = "Android could not start background listening"
-        }
+        if (showStatus && !WakeLifecycle.setWanted(this, true)) { status.text = "Could not save wake preference"; return }
+        if (WakeLifecycle.resume(this)) {
+            if (showStatus) status.text = "Awake-only wake listening enabled. Screen-off stops capture. Personal commands follow your confirmation settings."
+        } else if (showStatus) status.text = "Wake listening could not start — retry while unlocked"
     }
 
     private fun beginVoiceTraining(liveCheck: Boolean = false) {
@@ -1075,7 +1078,7 @@ open class MainActivity : Activity() {
     }
 
     private fun provisionBundledModels() {
-        if (!bootstrapAvailable || importing || workerActive) return
+        if (!bootstrapAvailable || importing || workerActive || !WakeLifecycle.awake(this)) return
         if (vault.installed() != null && wakeVault.installed() != null) return
         FridayTrace.event(this, TraceSource.SETUP, TraceEvent.MODEL_INSTALL, 0L, 0L)
         importing = true
@@ -1093,6 +1096,9 @@ open class MainActivity : Activity() {
             } catch (e: Exception) {
                 FridayTrace.exception(this, TraceSource.SETUP, e, 2L)
                 "Offline setup could not finish. Free storage and retry."
+            } catch (e: LinkageError) {
+                FridayTrace.exception(this, TraceSource.SETUP, e, 2L)
+                "Native model runtime unavailable"
             }
             FridayTrace.event(this, TraceSource.SETUP, TraceEvent.MODEL_INSTALL, 1L, (message == "Offline models ready").bit())
             runOnUiThread {
@@ -1110,7 +1116,7 @@ open class MainActivity : Activity() {
         check(power.enabled)
         StreamingSpeech(model).use { engine ->
             val silence = FloatArray(320)
-            repeat(25) { check(power.enabled); engine.accept(silence) }
+            repeat(25) { check(power.enabled && WakeLifecycle.awake(this)); engine.accept(silence) }
         }
     }
 
@@ -1118,7 +1124,7 @@ open class MainActivity : Activity() {
         check(power.enabled)
         StreamingKeyword(model).use { engine ->
             val silence = FloatArray(320)
-            repeat(25) { check(power.enabled && engine.accept(silence, it * 320L) == null) }
+            repeat(25) { check(power.enabled && WakeLifecycle.awake(this) && engine.accept(silence, it * 320L) == null) }
         }
     }
 
@@ -1149,8 +1155,7 @@ open class MainActivity : Activity() {
         }, "friday-model-import").start()
     }
 
-    private fun canUseFriday() = ForegroundAccess.allowed(visible,
-        getSystemService(KeyguardManager::class.java)?.isDeviceLocked)
+    private fun canUseFriday() = visible && WakeLifecycle.awake(this)
 
     private fun suspendCapture(message: String) {
         acousticCalibration.cancel()
@@ -1187,12 +1192,14 @@ open class MainActivity : Activity() {
         FridayTrace.event(this, TraceSource.SETUP, TraceEvent.SETUP, setupStep.toLong(), assistantSelected().bit(), permitted().bit(), (vault.installed() != null && wakeVault.installed() != null).bit())
         visible = true
         feedback.prepare()
+        provisionBundledModels()
         timers.resume()
         powerChanged()
         renderAccess()
         if (canUseFriday()) {
             communications.resumePendingSelection()
             practiceTransfer.resumePendingTransfer()
+            if (javaClass == MainActivity::class.java && !workerActive && !importing && !acousticCalibration.active()) WakeLifecycle.resume(this)
         }
     }
 
@@ -1269,7 +1276,7 @@ open class MainActivity : Activity() {
         waitForLease: Boolean = false) {
         val source = if (waitForLease) TraceSource.NATIVE else if (wakeTest) TraceSource.WAKE else if (practice != null) TraceSource.TRAINING else TraceSource.MANUAL
         FridayTrace.event(this, source, TraceEvent.START)
-        if (!canUseFriday() || !power.enabled || thermallyLimited || workerActive || importing || !permitted()) {
+        if (!canUseFriday() || !power.enabled || thermallyLimited || workerActive || importing || acousticCalibration.active() || !permitted()) {
             FridayTrace.event(this, source, TraceEvent.START_BLOCKED, canUseFriday().bit(), power.enabled.bit(), thermallyLimited.bit(), workerActive.bit(), permitted().bit()); return
         }
         communications.clear()
@@ -1617,8 +1624,8 @@ open class MainActivity : Activity() {
                             }
                             // Resume only the previously active trial, after capture cleanup and a fresh permit.
                             val resume = HandsFreeTrial.consumeManualResume(this@MainActivity, resumePermit)
-                            if (resume && ManualWakeResumePolicy.eligible(microphoneLease != null,
-                                    gate.snapshot().state == AudioState.WAITING, canUseFriday(), power.enabled,
+                            if (resume && ManualWakeResumePolicy.eligible(true,
+                                    !workerActive, canUseFriday(), power.enabled,
                                     permitted() && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED,
                                     manager.mode == AudioManager.MODE_NORMAL, !thermallyLimited)) {
                                 startBackgroundTrial(showStatus = false)

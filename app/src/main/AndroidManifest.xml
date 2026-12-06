@@ -53,6 +53,7 @@
             android:foregroundServiceType="microphone"/>
         <receiver android:name=".StopWakeReceiver" android:exported="false"/>
         <receiver android:name=".WakeActionReceiver" android:exported="false"/>
+        <receiver android:name=".WakeLifecycleReceiver" android:exported="false"/>
         <receiver android:name=".FridayTimerReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED"/>

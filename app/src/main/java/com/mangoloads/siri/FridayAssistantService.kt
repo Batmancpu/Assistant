@@ -3,6 +3,8 @@ package com.mangoloads.siri
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.BroadcastReceiver
 import android.os.Bundle
 import android.service.voice.VoiceInteractionService
 import android.service.voice.VoiceInteractionSession
@@ -12,9 +14,34 @@ import android.widget.Button
 
 /** The system-bound process contains no model or recording engine. */
 class FridayAssistantService : VoiceInteractionService() {
+    private var registered = false
+    private val screenEvents = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val action = when (intent.action) {
+                Intent.ACTION_SCREEN_OFF -> WakeLifecycleReceiver.LOCK
+                Intent.ACTION_USER_PRESENT -> WakeLifecycleReceiver.UNLOCK
+                else -> return
+            }
+            sendBroadcast(Intent(this@FridayAssistantService, WakeLifecycleReceiver::class.java).setAction(action))
+        }
+    }
     override fun onReady() {
         super.onReady()
         setDisabledShowContext(VoiceInteractionSession.SHOW_WITH_ASSIST or VoiceInteractionSession.SHOW_WITH_SCREENSHOT)
+        if (!registered) {
+            registerReceiver(screenEvents, IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_USER_PRESENT)
+            }, Context.RECEIVER_NOT_EXPORTED)
+            registered = true
+        }
+    }
+    override fun onShutdown() {
+        if (registered) { unregisterReceiver(screenEvents); registered = false }
+        super.onShutdown()
+    }
+    override fun onDestroy() {
+        if (registered) { unregisterReceiver(screenEvents); registered = false }
+        super.onDestroy()
     }
 }
 
@@ -57,7 +84,7 @@ private class FridayAssistantSession(context: Context) : VoiceInteractionSession
     private fun openCommandTask() {
         if (launchPending) return
         val keyguard = context.getSystemService(KeyguardManager::class.java)
-        if (keyguard == null || keyguard.isDeviceLocked || keyguard.isKeyguardLocked) {
+        if (keyguard == null || !WakeLifecycle.awake(context)) {
             FridayTrace.event(context, TraceSource.NATIVE, TraceEvent.ASSISTANT_LAUNCH, 0L)
             card?.render(CardPhase.ERROR, "Unlock the phone before using Friday")
             return

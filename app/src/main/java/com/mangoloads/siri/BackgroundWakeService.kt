@@ -42,6 +42,12 @@ class BackgroundWakeService : Service() {
     private val availability = ArrayBlockingQueue<Unit>(1)
     private val keyboardMic = KeyboardMicGate()
     private var keyboardReceiverRegistered = false
+    private var screenReceiverRegistered = false
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_OFF || !unlockedInteractive()) suspendForScreen()
+        }
+    }
     private val terminal = AtomicReference(WakeTrialState.STOPPED)
     private val activeRecorder = AtomicReference<AudioRecord?>()
     private val frames = ArrayBlockingQueue<Frame>(100)
@@ -133,6 +139,7 @@ class BackgroundWakeService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         FridayTrace.event(this, TraceSource.WAKE, TraceEvent.SERVICE_START)
         if (intent?.action != START ||
+            !unlockedInteractive() ||
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ||
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             FridayTrace.event(this, TraceSource.WAKE, TraceEvent.STOP_REASON, 1L)
@@ -157,6 +164,9 @@ class BackgroundWakeService : Service() {
             return START_NOT_STICKY
         }
         report.write(WakeTrialState.PREPARING)
+        registerReceiver(screenReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF), Context.RECEIVER_NOT_EXPORTED)
+        screenReceiverRegistered = true
+        if (!unlockedInteractive()) { suspendForScreen(); stopSelf(); return START_NOT_STICKY }
         audio.addOnModeChangedListener(mainExecutor, modeListener)
         audio.registerAudioRecordingCallback(availabilityListener, Handler(Looper.getMainLooper()))
         thermal.addThermalStatusListener(mainExecutor, thermalListener)
@@ -168,6 +178,18 @@ class BackgroundWakeService : Service() {
         } catch (_: RuntimeException) { /* Generic Android contention recovery remains available. */ }
         worker = Thread(::runTrial, "friday-wake-decoder").also { it.start() }
         return START_NOT_STICKY
+    }
+
+    private fun suspendForScreen() {
+        if (!stop.compareAndSet(false, true)) return
+        captureEnding.set(true)
+        terminal.set(WakeTrialState.STOPPED)
+        availability.offer(Unit)
+        val session = actionSession
+        if (session != null) sendBroadcast(Intent(this, WakeLifecycleReceiver::class.java)
+            .setAction(WakeLifecycleReceiver.LOCK).putExtra("session", session))
+        // Decoder owns release. Do not block the UI receiver on native recorder stop.
+        FridayTrace.event(this, TraceSource.WAKE, TraceEvent.STOP_REASON, 25L)
     }
 
     private fun requestYield(reason: Long, deferStop: Boolean = false) {
@@ -191,6 +213,7 @@ class BackgroundWakeService : Service() {
     private fun awaitMicrophone(notBefore: Long): Boolean {
         var reported = false
         while (!stop.get()) {
+            if (!unlockedInteractive()) { suspendForScreen(); return false }
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ||
                 checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 end("Microphone permission revoked", WakeTrialState.BUSY); return false
@@ -303,6 +326,7 @@ class BackgroundWakeService : Service() {
         var recorder: AudioRecord? = null
         var recordListener: AudioManager.AudioRecordingCallback? = null
         try {
+            if (!unlockedInteractive()) { suspendForScreen(); return }
             if (stop.get() || yielded.get() || minimum <= 0) return
             // A non-matching synthetic control at a personalized threshold is diagnostic, not a new wake.
             AcousticControl.check(this, TraceSource.WAKE, null, listOf(detector))
@@ -345,6 +369,7 @@ class BackgroundWakeService : Service() {
             var heartbeat = SystemClock.elapsedRealtime()
             var traceHeartbeat = heartbeat
             while (!stop.get() && !yielded.get() && !deadRecorder.get()) {
+                if (!unlockedInteractive()) { suspendForScreen(); break }
                 val frame = frames.poll(150, TimeUnit.MILLISECONDS) ?: continue
                 try {
                     if (streamOrigin < 0) streamOrigin = frame.firstSample
@@ -591,7 +616,7 @@ class BackgroundWakeService : Service() {
         .build()
 
     private fun publish(title: String) {
-        if (!stop.get()) getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification(title))
+        if (!stop.get() && unlockedInteractive()) getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification(title))
     }
 
     private fun haltRecorder() {
@@ -632,11 +657,15 @@ class BackgroundWakeService : Service() {
         FridayTrace.event(this, TraceSource.WAKE, TraceEvent.DESTROY)
         stop.set(true)
         availability.offer(Unit)
+        if (screenReceiverRegistered) {
+            try { unregisterReceiver(screenReceiver) } catch (_: RuntimeException) {}
+            screenReceiverRegistered = false
+        }
         if (keyboardReceiverRegistered) {
             try { unregisterReceiver(keyboardReceiver) } catch (_: RuntimeException) {}
             keyboardReceiverRegistered = false
         }
-        haltRecorder()
+        // Worker releases the recorder; no synchronous AudioRecord.stop on service main thread.
         if (worker != null) {
             audio.removeOnModeChangedListener(modeListener)
             audio.unregisterAudioRecordingCallback(availabilityListener)

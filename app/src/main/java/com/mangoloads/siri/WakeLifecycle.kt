@@ -47,7 +47,7 @@ internal object WakeLifecycle {
         if (running(c)) return true
         if (now - lastStart < 2000L) return false
         // Do not restart while an explicit foreground capture owns the lease.
-        val probe = MicrophoneLease.acquire(c) ?: return false
+        val probe = try { MicrophoneLease.acquire(c) } catch (_: Exception) { null } ?: return false
         probe.close()
         val session = HandsFreeTrial.begin(c) ?: return false
         return try {
@@ -76,7 +76,15 @@ class WakeLifecycleReceiver : BroadcastReceiver() {
             }
             UNLOCK -> {
                 // The OS-bound default assistant sends a single event; no polling, alarm or wakelock.
-                if (WakeLifecycle.awake(context)) WakeLifecycle.resume(context, fromUnlock = true)
+                if (WakeLifecycle.awake(context)) {
+                    WakeLifecycle.resume(context, fromUnlock = true)
+                    // Two bounded retries cover rapid lock/unlock before old native cleanup finishes.
+                    val app = context.applicationContext
+                    val handler = android.os.Handler(android.os.Looper.getMainLooper())
+                    for (delay in listOf(500L, 2500L)) handler.postDelayed({
+                        if (WakeLifecycle.awake(app) && WakeLifecycle.wanted(app)) WakeLifecycle.resume(app, fromUnlock = true)
+                    }, delay)
+                }
             }
         }
     }

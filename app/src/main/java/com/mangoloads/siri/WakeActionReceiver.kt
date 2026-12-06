@@ -6,6 +6,7 @@ import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -20,16 +21,19 @@ internal object HandsFreeTrial {
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     fun begin(context: Context): String? {
+        WakeCommandReview.clear(context)
         val token = UUID.randomUUID().toString()
         return token.takeIf { prefs(context).edit().putString("session", token).putLong("last-issue", 0).remove("outcome").remove("manual-resume").commit() }
     }
 
     fun revoke(context: Context) {
+        WakeCommandReview.clear(context)
         prefs(context).edit().remove("session").remove("last-issue").remove("manual-resume").commit()
     }
 
     /** Revoke old wake action authority before yielding the recorder. A resume permit is one-shot. */
     fun pauseForManual(context: Context, wasRunning: Boolean): String? {
+        WakeCommandReview.clear(context)
         val p = prefs(context)
         val permit = if (wasRunning && p.getString("session", null) != null) UUID.randomUUID().toString() else null
         val editor = p.edit().remove("session").remove("last-issue").remove("manual-resume")
@@ -42,6 +46,9 @@ internal object HandsFreeTrial {
         if (!ManualWakeResumePolicy.matches(permit, p.getString("manual-resume", null))) return false
         return p.edit().remove("manual-resume").commit()
     }
+
+    fun sessionCurrent(context: Context, session: String?): Boolean =
+        session != null && prefs(context).getString("session", null) == session && FridayPower(context).enabled
 
     fun consume(context: Context, session: String?, issued: Long): Boolean {
         val p = prefs(context)
@@ -66,11 +73,13 @@ internal object HandsFreeTrial {
     enum class Outcome(val label: String) {
         TIMER_STARTED("Timer started"), TIMER_UNAVAILABLE("Timer or alert permissions unavailable"),
         SETTING_UPDATED("Brightness updated"), SETTING_UNAVAILABLE("Brightness unavailable — check permission or adaptive brightness"),
-        ACTION_REJECTED("Trial action rejected"), ACTION_UNCERTAIN("Action outcome unverified")
+        ACTION_REJECTED("Trial action rejected"), ACTION_UNCERTAIN("Action outcome unverified"),
+        REVIEW_REQUIRED("Command ready for review"), REVIEW_UNAVAILABLE("Command review unavailable")
     }
 
-    fun report(context: Context, outcome: Outcome) {
+    fun report(context: Context, outcome: Outcome, notify: Boolean = true) {
         prefs(context).edit().putString("outcome", outcome.name).apply()
+        if (!notify) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         if (!manager.areNotificationsEnabled() || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         try {
@@ -99,17 +108,83 @@ internal object ManualWakeResumePolicy {
         acquired && waiting && visible && enabled && permitted && normalAudio && cool
 }
 
+/** Main-process, ephemeral, one-use command review; only bounded typed commands are retained. */
+internal object WakeCommandReview {
+    private const val ID = 93
+    private const val CHANNEL = "friday-command-review"
+    private data class Review(val nonce: String, val session: String, val issued: Long, val command: WakeTrialCommand)
+    private var pending: Review? = null
+
+    fun clear(context: Context) {
+        pending = null
+        try { context.getSystemService(NotificationManager::class.java)?.cancel(ID) } catch (_: RuntimeException) {}
+    }
+
+    fun offer(context: Context, command: WakeTrialCommand, session: String): Boolean {
+        clear(context)
+        if (!command.valid() || !HandsFreeTrial.sessionCurrent(context, session)) return false
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return false
+        if (!nm.areNotificationsEnabled() || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false
+        return try {
+            nm.createNotificationChannel(NotificationChannel(CHANNEL, "Friday command review", NotificationManager.IMPORTANCE_HIGH))
+            if (nm.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) return false
+            val review = Review(UUID.randomUUID().toString(), session, SystemClock.elapsedRealtime(), command)
+            val approve = PendingIntent.getBroadcast(context, ID,
+                Intent(context, WakeActionReceiver::class.java).setAction(WakeActionReceiver.CONFIRM).putExtra("nonce", review.nonce),
+                PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_ONE_SHOT)
+            val action = Notification.Action.Builder(null, "Run command", approve)
+                .setAuthenticationRequired(true).build()
+            pending = review
+            nm.notify(ID, Notification.Builder(context, CHANNEL)
+                .setSmallIcon(R.drawable.ic_friday_notification).setContentTitle("Friday · Confirm command")
+                .setContentText(command.reviewLabel()).setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setTimeoutAfter(20_000L).setAutoCancel(true).addAction(action)
+                .setContentIntent(approve).build())
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                if (pending?.nonce == review.nonce) clear(context.applicationContext)
+            }, 20_000L)
+            true
+        } catch (_: RuntimeException) { clear(context); false }
+    }
+
+    fun take(context: Context, nonce: String?): WakeTrialCommand? {
+        val review = pending ?: return null
+        if (nonce == null || nonce != review.nonce) return null
+        clear(context)
+        if (!WakeDispatchPolicy.reviewFresh(review.issued, SystemClock.elapsedRealtime()) ||
+            !HandsFreeTrial.sessionCurrent(context, review.session)) return null
+        return review.command.takeIf { it.valid() }
+    }
+}
+
 class WakeActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == CONFIRM) {
+            val command = WakeCommandReview.take(context, intent.getStringExtra("nonce")) ?: return
+            // The executor rechecks live lock, power, permissions, call and thermal state.
+            val outcome = DirectLocalActions.execute(context, command).outcome
+            HandsFreeTrial.report(context, outcome)
+            return
+        }
         if (intent.action != ACTION) return
         val command = WakeTrialCommand(intent.getStringExtra("kind").orEmpty(), intent.getIntExtra("value", -1))
-        val accepted = command.valid() && HandsFreeTrial.consume(context, intent.getStringExtra("session"), intent.getLongExtra("issued", -1L))
+        val origin = WakeCommandOrigin.entries.firstOrNull { it.name == intent.getStringExtra("origin") } ?: return
+        val session = intent.getStringExtra("session") ?: return
+        val accepted = command.valid() && HandsFreeTrial.consume(context, session, intent.getLongExtra("issued", -1L))
         FridayTrace.event(context, TraceSource.ACTION, TraceEvent.ACTION_AUTH, accepted.bit())
         if (!accepted) return
-        val outcome = DirectLocalActions.execute(context, command).outcome
-        HandsFreeTrial.report(context, outcome)
+        WakeCommandReview.clear(context)
+        val prefs = context.getSharedPreferences("friday-controls", Context.MODE_PRIVATE)
+        val automatic = WakeDispatchPolicy.automatic(origin, prefs.getBoolean("direct-local-timers", true),
+            prefs.getBoolean("personal-wake-direct", false))
+        val outcome = if (automatic) DirectLocalActions.execute(context, command).outcome
+            else if (WakeCommandReview.offer(context, command, session)) HandsFreeTrial.Outcome.REVIEW_REQUIRED
+            else HandsFreeTrial.Outcome.REVIEW_UNAVAILABLE
+        // Avoid a second competing notification when a review is already visible.
+        HandsFreeTrial.report(context, outcome, notify = outcome != HandsFreeTrial.Outcome.REVIEW_REQUIRED)
     }
     companion object {
         internal const val ACTION = "com.mangoloads.siri.WAKE_TRIAL_ACTION"
+        internal const val CONFIRM = "com.mangoloads.siri.CONFIRM_WAKE_COMMAND"
     }
 }

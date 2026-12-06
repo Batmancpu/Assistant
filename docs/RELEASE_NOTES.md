@@ -1,8 +1,8 @@
-Friday v0.0.32 — cooperative microphone recovery
+Friday v0.0.33 — complete bounded wake-to-action flow
 
-- The explicitly enabled foreground wake service yields on Android audio-mode changes, own-recorder silencing and observed concurrent recording. It releases the microphone, kernel lease, native models and all pending recognition evidence before waiting.
-- While paused, a coalesced recording/mode callback and bounded slow availability check allow it to reopen only after Android reports normal audio mode and no active recording sessions. Repeated collisions back off; hard OFF, explicit stop, permission revocation, thermal and memory limits remain terminal. No background foreground-service launch, new permissions, package identity logging or raw audio persistence.
-- Diagnostics distinguish microphone yields and resumes. Old pending direct actions also check normal audio mode in the main-process receiver.
-- Thin update: no unchanged weights; full installer v0.0.29 and separate recovery ZIPs v0.0.30.
+- Validated personal wake + stable complete command now produces a real actionable confirmation notification instead of silently discarding the command. Explicit optional personal hands-free setting enables automatic timers and brightness only, subject to the existing global direct-action switch and live guards. This is not voice authentication.
+- Native independently verified wake remains direct-capable. A short mistranscribed isolated native wake can enter a fresh command stream after stable acoustic endpoint; this fallback always requires review. No arbitrary ASR alias grants direct authority.
+- Main process enforces direct-action preferences for all background requests. Confirmation is immutable, one-use, expires in 20 seconds, requires current session and live executor checks; OFF, reset or a new session invalidate old confirmation. Only allowlisted typed commands cross processes, never transcript/audio.
+- Repeated service start does not change an active worker's session. No model, runtime, signer, permissions, UI identity or network changes. Thin compatible update.
 
-This is cooperative Android API recovery, not guaranteed simultaneous recording or a dedicated brrBoard IPC handshake. ColorOS behavior with the keyboard, calls and camera still needs physical verification.
+Physical recognition, command and microphone coexistence tests remain necessary. Other tasks beyond timers and brightness are not automatically executed from background.

@@ -164,7 +164,7 @@ open class MainActivity : Activity() {
         layout.addView(interactionCard, LinearLayout.LayoutParams(-1, -2))
         layout.addView(TextView(this).apply { text = "Friday"; textSize = 26f; setAccessibilityHeading(true) })
         layout.addView(TextView(this).apply {
-            text = "Private, on-device assistance. Some actions require review; background wake is a preview trial."
+            text = "Private, on-device assistance. Background timers and brightness can run hands-free; other actions may require review."
             textSize = 16f
         })
         button = Button(this).apply { text = "Start listening"; setOnClickListener {
@@ -283,6 +283,25 @@ open class MainActivity : Activity() {
                     preferences.edit().putBoolean("direct-local-timers",
                         !preferences.getBoolean("direct-local-timers", true)).apply()
                     render()
+                }
+            }
+        })
+        layout.addView(Button(this).apply {
+            val preferences = getSharedPreferences("friday-controls", MODE_PRIVATE)
+            fun render() { text = if (preferences.getBoolean("personal-wake-direct", false)) "Personal wake: direct timers and brightness" else "Personal wake: confirm commands" }
+            render()
+            setOnClickListener {
+                if (canUseFriday()) {
+                    if (preferences.getBoolean("personal-wake-direct", false)) {
+                        preferences.edit().putBoolean("personal-wake-direct", false).apply(); render()
+                    } else {
+                        val validated = PersonalWakeStore(this@MainActivity).load()?.use { true } == true
+                        if (!validated) { status.text = "Complete and validate Teach Hey Friday first"; return@setOnClickListener }
+                        android.app.AlertDialog.Builder(this@MainActivity).setTitle("Personal hands-free commands?")
+                            .setMessage("Allow a validated personal wake followed by a complete timer or brightness command to run without a tap. False wake detections remain possible; this is not voice authentication. Other actions remain restricted. The direct timers and brightness switch also applies.")
+                            .setNegativeButton("Keep confirmation", null)
+                            .setPositiveButton("Enable") { _, _ -> if (canUseFriday()) { preferences.edit().putBoolean("personal-wake-direct", true).apply(); render() } }.show()
+                    }
                 }
             }
         })
@@ -880,11 +899,12 @@ open class MainActivity : Activity() {
         if (getSystemService(android.app.NotificationManager::class.java)?.areNotificationsEnabled() != true) {
             status.text = "Enable Friday notifications for background wake"; return
         }
+        if (showStatus && wakeServiceRunning()) { status.text = "Background listening is already enabled"; return }
         val session = HandsFreeTrial.begin(this) ?: run { status.text = "Could not enable hands-free trial"; return }
         try {
             startForegroundService(Intent(this, BackgroundWakeService::class.java).setAction(BackgroundWakeService.START)
                 .putExtra("action-session", session))
-            if (showStatus) status.text = "Hands-free trial requested. A validated personal profile can recognize an isolated wake phrase for preview only. Check the ongoing notification."
+            if (showStatus) status.text = "Hands-free trial requested. Speak a command after Hey Friday. Personal wake commands show a confirmation unless you explicitly enable direct timers and brightness."
         } catch (_: RuntimeException) {
             HandsFreeTrial.revoke(this)
             status.text = "Android could not start background listening"

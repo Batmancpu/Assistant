@@ -75,8 +75,8 @@ class BackgroundWakeService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        actionSession = intent?.getStringExtra("action-session")
         if (worker != null) return START_NOT_STICKY
+        actionSession = intent.getStringExtra("action-session")
         val notifications = requireNotNull(getSystemService(NotificationManager::class.java))
         notifications.createNotificationChannel(NotificationChannel(CHANNEL, "Friday wake trial", NotificationManager.IMPORTANCE_LOW))
         if (!notifications.areNotificationsEnabled() ||
@@ -284,7 +284,7 @@ class BackgroundWakeService : Service() {
                         traceHeartbeat = now
                     }
                     val nativeHit = detector.accept(frame.data, frame.firstSample - streamOrigin)
-                    // Optional personalized isolated-phrase preview. Never grants direct action authority.
+                    // Validated acoustic profile provides wake evidence; main-process policy decides execution.
                     val personalHit = nativeHit == null && unlockedInteractive() && personal?.accept(frame.data) == true
                     if (nativeHit == null && !personalHit) continue
                     if (personalHit) report.personalDetections++
@@ -294,21 +294,21 @@ class BackgroundWakeService : Service() {
                     report.detections++
                     report.estimatedQueueMillis = frames.size * 20L
                     report.write(WakeTrialState.DETECTED)
-                    lastEvent = if (personalHit) "Personal wake detected — preview only" else "Wake detected"
+                    lastEvent = if (personalHit) "Personal wake detected" else "Wake detected"
                     publish(if (personalHit) "Personal wake — say command now" else "Wake detected — listening")
                     if (unlockedInteractive()) {
                         val result = commandTrial(asr, history, nativeHit, frame.firstSample + frame.data.size, personalHit)
                         if (stop.get() || yielded.get() || deadRecorder.get()) break
                         if (result != null) report.previews++
-                        val direct = result?.direct
-                        val requested = !personalHit && direct != null && session != null && session == actionSession &&
+                        val command = result?.command
+                        val requested = command != null && result != null && session != null && session == actionSession &&
                             !stop.get() && !yielded.get() && !deadRecorder.get() && !discontinuity.get() && unlockedInteractive() &&
                             audio.mode == AudioManager.MODE_NORMAL && frames.size <= 25 &&
                             checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
-                            sendAction(direct, session)
+                            sendAction(command, session, result.origin)
                         if (requested) report.actionRequests++
                         lastEvent = when {
-                            requested -> "Command passed to device controls"
+                            requested -> "Command sent for execution or review"
                             result != null -> "Recognized; direct action not validated or not enabled"
                             else -> "Wake heard; command not validated"
                         }
@@ -404,7 +404,7 @@ class BackgroundWakeService : Service() {
         if (frame.data.any { abs(it) >= 0.012f }) report.nonQuietFrames++
     }
 
-    private data class TrialResult(val direct: WakeTrialCommand?)
+    private data class TrialResult(val command: WakeTrialCommand?, val origin: WakeCommandOrigin)
 
     private fun commandTrial(asr: File, history: PcmRing, hit: WakeDetection?, nextSample: Long, personalOnly: Boolean): TrialResult? {
         // The result must correspond to the contiguous capture ring, not native
@@ -423,7 +423,8 @@ class BackgroundWakeService : Service() {
                 }
                 var gate = SemanticEndpointer()
                 var verifiedIsolatedWake = false
-                val deadline = SystemClock.elapsedRealtime() + 10_000
+                var freshCommand = personalOnly
+                var deadline = SystemClock.elapsedRealtime() + 10_000
                 var expected = nextSample
                 var prepareFrames = 0
                 while (!stop.get() && !yielded.get() && !deadRecorder.get() && SystemClock.elapsedRealtime() < deadline && unlockedInteractive()) {
@@ -438,19 +439,23 @@ class BackgroundWakeService : Service() {
                         gate.frame(frame.data)
                         if (++prepareFrames % 5 == 0) {
                             val raw = engine.text()
-                            gate.prepare(WakeTrialCommand.trialText(raw, personalOnly, verifiedIsolatedWake), 100)
+                            gate.prepare(if (freshCommand) raw else WakeTrialCommand.trialText(raw, personalOnly, verifiedIsolatedWake), 100)
                         }
                         val endpoint = engine.endpoint()
                         // Support a separately spoken native wake phrase without finalizing it as a command.
                         // Exact independent ASR wake + stable silence is required before a fresh command stream.
-                        if (!personalOnly && !verifiedIsolatedWake && gate.stableQuietEndpoint(endpoint, 600) &&
-                            WakeTrialCommand.isWakeOnly(engine.text())) {
-                            verifiedIsolatedWake = true
-                            engine.nextUtterance()
-                            gate = SemanticEndpointer()
-                            prepareFrames = 0
-                            publish("Wake detected — say command now")
-                            continue
+                        if (!freshCommand && gate.stableQuietEndpoint(endpoint, 600)) {
+                            val raw = engine.text()
+                            if (WakeTrialCommand.isWakeOnly(raw) || WakeDispatchPolicy.canRetryAfterWake(raw)) {
+                                verifiedIsolatedWake = WakeTrialCommand.isWakeOnly(raw)
+                                freshCommand = true
+                                engine.nextUtterance()
+                                gate = SemanticEndpointer()
+                                prepareFrames = 0
+                                deadline = SystemClock.elapsedRealtime() + 8_000L
+                                publish("Wake detected — say command now")
+                                continue
+                            }
                         }
                         if (prepareFrames % 50 == 0 || gate.mayFinish(endpoint)) {
                             FridayTrace.event(this, TraceSource.WAKE, TraceEvent.ENDPOINT, *gate.traceValues(endpoint))
@@ -458,11 +463,16 @@ class BackgroundWakeService : Service() {
                         }
                         if (gate.mayFinish(endpoint)) {
                             val raw = engine.text()
-                            val full = !personalOnly && (verifiedIsolatedWake || WakeTrialCommand.fullCommand(raw) != null)
-                            val parsed = gate.stableFinal(WakeTrialCommand.trialText(raw, personalOnly, verifiedIsolatedWake), endpoint)
+                            val full = !personalOnly && (verifiedIsolatedWake || (!freshCommand && WakeTrialCommand.fullCommand(raw) != null))
+                            val parsed = gate.stableFinal(if (freshCommand) raw else WakeTrialCommand.trialText(raw, personalOnly, verifiedIsolatedWake), endpoint)
                             FridayTrace.event(this, TraceSource.WAKE, TraceEvent.FINAL, raw.isNotBlank().bit(), (parsed != null).bit(), (parsed != null).bit(), full.bit())
                             if (parsed == null) return null
-                            return TrialResult(WakeTrialCommand.directAfterWake(raw, parsed, personalOnly, verifiedIsolatedWake))
+                            val origin = when {
+                                personalOnly -> WakeCommandOrigin.PERSONAL
+                                full -> WakeCommandOrigin.NATIVE_VERIFIED
+                                else -> WakeCommandOrigin.REVIEW_ONLY
+                            }
+                            return TrialResult(WakeTrialCommand.from(parsed), origin)
                         }
                     } finally {
                         frame.data.fill(0f)
@@ -478,11 +488,11 @@ class BackgroundWakeService : Service() {
         }
     }
 
-    private fun sendAction(command: WakeTrialCommand, session: String): Boolean = try {
+    private fun sendAction(command: WakeTrialCommand, session: String, origin: WakeCommandOrigin): Boolean = try {
         FridayTrace.event(this, TraceSource.WAKE, TraceEvent.ACTION_REQUEST)
         sendBroadcast(Intent(this, WakeActionReceiver::class.java).setAction(WakeActionReceiver.ACTION)
             .putExtra("kind", command.kind).putExtra("value", command.value)
-            .putExtra("session", session).putExtra("issued", SystemClock.elapsedRealtime()))
+            .putExtra("session", session).putExtra("origin", origin.name).putExtra("issued", SystemClock.elapsedRealtime()))
         true
     } catch (_: RuntimeException) { false }
 

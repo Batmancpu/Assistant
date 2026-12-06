@@ -9,6 +9,14 @@ internal data class WakeTrialCommand(val kind: String, val value: Int) {
         else -> false
     }
 
+    fun reviewLabel(): String = when (kind) {
+        "timer" -> "Start a timer for $value seconds"
+        "brightness" -> "Set brightness to $value%"
+        "brightness_up" -> "Increase brightness"
+        "brightness_down" -> "Decrease brightness"
+        else -> "Unsupported command"
+    }
+
     companion object {
         /** Direct authority requires the full independently decoded wake phrase, not a clipped tail. */
         fun fullCommand(raw: String): String? {
@@ -42,5 +50,28 @@ internal data class WakeTrialCommand(val kind: String, val value: Int) {
 
         fun fresh(issuedAt: Long, now: Long, previous: Long) =
             issuedAt > previous && issuedAt > 0 && now >= issuedAt && now - issuedAt <= 3_000L
+    }
+}
+
+/** KWS/ASR evidence is separate from command execution policy. No transcript crosses IPC. */
+internal enum class WakeCommandOrigin { NATIVE_VERIFIED, PERSONAL, REVIEW_ONLY }
+
+internal object WakeDispatchPolicy {
+    fun automatic(origin: WakeCommandOrigin, directEnabled: Boolean, personalEnabled: Boolean): Boolean =
+        directEnabled && when (origin) {
+            WakeCommandOrigin.NATIVE_VERIFIED -> true
+            WakeCommandOrigin.PERSONAL -> personalEnabled
+            WakeCommandOrigin.REVIEW_ONLY -> false
+        }
+
+    fun reviewFresh(issued: Long, now: Long): Boolean = issued > 0 && now >= issued && now - issued <= 20_000L
+
+    /** A mis-transcribed isolated wake can request another command utterance,
+     * but never grants automatic execution on that fallback path. */
+    fun canRetryAfterWake(raw: String): Boolean {
+        val text = raw.trim()
+        if (text.length > 48 || text.split(Regex("\\s+")).size > 4) return false
+        if (NativeCommandParser.parse(text) != null) return false
+        return !Regex("(?i)\\b(?:no|not|never|don't|dont|cancel|timer|alarm|remind|brightness|open|launch|call|message|send|play|pause|set|increase|decrease|lower|turn|calculate)\\b").containsMatchIn(text)
     }
 }

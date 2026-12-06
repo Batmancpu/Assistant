@@ -78,6 +78,22 @@ class LiveSetupAndWakeTrialTest {
         }
     }
 
+    @Test fun wakeDispatchSeparatesTrustedWakeAndExplicitPersonalConsent() {
+        assertTrue(WakeDispatchPolicy.automatic(WakeCommandOrigin.NATIVE_VERIFIED, true, false))
+        assertFalse(WakeDispatchPolicy.automatic(WakeCommandOrigin.PERSONAL, true, false))
+        assertTrue(WakeDispatchPolicy.automatic(WakeCommandOrigin.PERSONAL, true, true))
+        for (origin in WakeCommandOrigin.entries) assertFalse(WakeDispatchPolicy.automatic(origin, false, true))
+        assertFalse(WakeDispatchPolicy.automatic(WakeCommandOrigin.REVIEW_ONLY, true, true))
+        assertTrue(WakeDispatchPolicy.reviewFresh(100, 20100))
+        assertFalse(WakeDispatchPolicy.reviewFresh(100, 20101))
+        assertFalse(WakeDispatchPolicy.reviewFresh(100, 99))
+        assertTrue(WakeDispatchPolicy.canRetryAfterWake("he Friday"))
+        assertTrue(WakeDispatchPolicy.canRetryAfterWake("everyday"))
+        assertFalse(WakeDispatchPolicy.canRetryAfterWake("don't set timer"))
+        assertFalse(WakeDispatchPolicy.canRetryAfterWake("set a timer for five minutes"))
+        assertFalse(WakeDispatchPolicy.canRetryAfterWake("open files"))
+    }
+
     @Test fun finalMustAgreeWithStablePartialAndRequestMustBeFresh() {
         val gate = SemanticEndpointer()
         repeat(50) { gate.frame(0f) }

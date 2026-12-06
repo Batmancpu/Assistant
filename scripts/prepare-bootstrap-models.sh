@@ -19,8 +19,8 @@ fetch_pack v0.0.5 Friday-KWS-gigaspeech-en-v1.zip kws.zip e72f544f332cea68961293
 if [[ "$BOOTSTRAP_MODELS" == 0 ]]; then
   old="$(mktemp -d)"
   trap 'rm -rf "$old"' EXIT
-  curl --fail --location --retry 3 -o "$old/full.apk" https://github.com/Batmancpu/Assistant/releases/download/v0.0.29/Friday-0.0.29-arm64.apk
-  printf '%s  %s\n' 2f23279a6a4feff7f06986ff5c390a8b5a1b8004cfd24f0864ccf8be91ca0e5e "$old/full.apk" | sha256sum -c -
+  curl --fail --location --retry 3 -o "$old/full.apk" https://github.com/Batmancpu/Assistant/releases/download/v0.0.35/Friday-0.0.35-arm64.apk
+  printf '%s  %s\n' ea8f123a26cf79bfd064bc49af0236ee89dc00dd4d85b2756677d1d9cb1fb5ea "$old/full.apk" | sha256sum -c -
   "$ANDROID_TOOLS/apksigner" verify --print-certs "$old/full.apk" | grep -Fx "Signer #1 certificate SHA-256 digest: $SIGNER_SHA256"
   python3 - "$old/full.apk" <<'PY'
 import sys, zipfile, pathlib

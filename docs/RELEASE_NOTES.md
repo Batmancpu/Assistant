@@ -1,7 +1,8 @@
-Friday v0.0.34 — explicit keyboard microphone coordination
+Friday v0.0.35 — refreshed full offline installer
 
-- Adds a runtime-only, permission-gated microphone handoff receiver while background wake is enabled. Android 14+ shared sender identity, exact installed keyboard UID and selected IME are checked; no exported manifest endpoint, service cold start, new permission or user data transfer.
-- The keyboard gets an acknowledgement only after Friday releases its recorder and kernel lease. A session-owned short lease blocks wake capture during keyboard recording; renewal, matching release and monotonic expiry handle cancellation or keyboard process loss. Generic OS contention handling remains for all other apps and older clients.
-- All v0.0.33 bounded wake-to-action improvements are preserved, with compatible models retained and the original signer. Thin update.
+- One-time owner-requested full APK with both production speech-recognition and Hey Friday wake-word model packs included, their vocabularies, metadata and licenses, and the pinned ARM64 Sherpa-ONNX runtime.
+- Includes all existing v0.0.30–34 repairs: offline recovery, manual/background microphone handover, command endpoint and wake-to-command recovery, validated personal command confirmation and optional timer/brightness execution, generic audio contention recovery, and explicit cooperative brrBoard microphone coordination.
+- No new model revision, no model download, no new permission, no signing change, no reset of compatible installed models or personal profiles.
+- Existing installations update in place; new installations provision both bundled models directly. Subsequent compatible routine releases return to thin APKs. The existing v0.0.30 recovery ZIPs remain compatible.
 
-A compatible brrBoard client is required for the explicit protocol. Device microphone behavior, actual latency and recognition remain physical acceptance tests.
+This is a refreshed full installer, not a claim of new recognition or task-execution fixes beyond v0.0.34. Physical ColorOS testing and broader automatic command execution remain outstanding.

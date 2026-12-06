@@ -21,3 +21,7 @@ No physical or native recorded-speech corpus acceptance result is claimed. The a
 - Awake/unlocked: test native wake plus timer/brightness both with a deliberate pause and without a pause. Personal acoustic-only wake is still preview-only. Confirm actual timer/readback, not just recognition, and reject negated/unknown commands.
 - Start brrBoard dictation, camera video, a call and a voice recorder individually while wake trial runs. Check microphone yield, uninterrupted external recording, automatic resume after external capture ends, no stale commands. Record yield/resume counts and any Android silencing/lease issues. No simultaneous capture or authenticated keyboard IPC is claimed.
 - Copy full content-free diagnostics; measure real accuracy, battery, latency and PSS before broadening automatic task execution. Do not publish owner audio or transcripts.
+
+
+## v0.0.34 coordinated microphone acceptance
+Install matching brrBoard and Friday updates in place; retain both apps' previously provisioned model packs. Enable Friday wake trial, invoke brrBoard dictation, verify release acknowledgment, uninterrupted dictation and wake restoration after actual capture ends. Repeat stop, cancel, IME dismissal, keyboard process loss and hard OFF. Confirm other apps retain ordinary Android arbitration. Test personal wake review and explicitly enabled bounded automatic timer/brightness, including stale or negative commands. No physical evidence from CI.

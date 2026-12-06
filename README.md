@@ -8,7 +8,7 @@ Friday by Mangaloads is an offline English Android voice assistant for Android 1
 
 **New installations:** [Download the full v0.0.35 installer (100.72 MB)](https://github.com/Batmancpu/Assistant/releases/download/v0.0.35/Friday-0.0.35-arm64.apk). Open Friday and complete offline model provisioning **before** updating. Both speech and Hey Friday models are installed into private storage.
 
-**Existing installations with both models ready:** add `https://github.com/Batmancpu/Assistant` to Obtainium, or [download the latest signed APK](https://github.com/Batmancpu/Assistant/releases/latest). After the one-time v0.0.35 full installer, routine releases omit unchanged model weights (v0.0.34 verified APK: 36.70 MB, about 64% smaller than the full installer). Install over the existing app; do not uninstall or clear storage. Same package and signing certificate. The APK is still a complete application binary, not a binary delta.
+**Existing installations with both models ready:** add `https://github.com/Batmancpu/Assistant` to Obtainium, or [download the latest signed APK](https://github.com/Batmancpu/Assistant/releases/latest). After the one-time v0.0.35 full installer, routine releases omit unchanged model weights (v0.0.38 verified APK: 36.75 MB, about 64% smaller than the full installer). Install over the existing app; do not uninstall or clear storage. Same package and signing certificate. The APK is still a complete application binary, not a binary delta.
 
 ### Offline recovery / installed the latest APK first?
 
@@ -18,4 +18,4 @@ Full installer and recovery assets remain pinned for this model revision. A futu
 
 ## Current status
 
-Background wake and device commands are still undergoing physical testing. See [device acceptance](docs/DEVICE_ACCEPTANCE.md), [engineering](docs/ENGINEERING.md), [model provenance](docs/MODELS.md), [open-source implementation audit](docs/OPEN_SOURCE_IMPLEMENTATION_AUDIT.md) and [canonical visual identity](docs/FRIDAY_VISUAL_IDENTITY.md).
+Friday stops microphone capture and model inference when the display is off or the device is locked. If enabled, it requests wake listening again on unlock; hard OFF remains persistent. Android may retain the OS-bound assistant component and deliver already scheduled timer/reminder alerts. Recognition and device commands still require physical validation. See the [audit repair status](docs/AUDIT_20261206_REPAIR_STATUS.md). See [device acceptance](docs/DEVICE_ACCEPTANCE.md), [engineering](docs/ENGINEERING.md), [model provenance](docs/MODELS.md), [open-source implementation audit](docs/OPEN_SOURCE_IMPLEMENTATION_AUDIT.md) and [canonical visual identity](docs/FRIDAY_VISUAL_IDENTITY.md).

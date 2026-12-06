@@ -42,6 +42,7 @@ ${if (personalProfile) 1 else 0}
 $personalDetections
 $micYields
 $micResumes
+${android.provider.Settings.Global.getInt(context.contentResolver, android.provider.Settings.Global.BOOT_COUNT, -1)}
 """
         try {
             val stream = file.startWrite()
@@ -55,13 +56,15 @@ $micResumes
     fun readSummary(): String {
         return try {
             val lines = file.openRead().use { it.readNBytes(256).decodeToString().trim().split('\n') }
-            require(lines.size in setOf(6, 9, 11, 13))
+            require(lines.size in setOf(6, 9, 11, 13, 14))
             val state = WakeTrialState.valueOf(lines[0])
             val time = lines[1].toLong()
             val now = SystemClock.elapsedRealtime()
-            val age = if (time !in 0..now) "earlier boot" else "${(now - time) / 1000}s ago"
-            val counts = lines.drop(2).map { it.toLong().also { n -> require(n >= 0) } }
-            "Wake trial last event: ${state.label} ($age); detections ${counts[0]}; accepted previews ${counts[1]}; " +
+            val boot = android.provider.Settings.Global.getInt(context.contentResolver, android.provider.Settings.Global.BOOT_COUNT, -1)
+            val priorBoot = lines.size == 14 && lines.last().toInt() != boot
+            val age = if (priorBoot || time !in 0..now) "earlier boot" else "${(now - time) / 1000}s ago"
+            val counts = (if (lines.size == 14) lines.dropLast(1) else lines).drop(2).map { it.toLong().also { n -> require(n >= 0) } }
+            "Wake service currently running: ${WakeLifecycle.running(context)}; last recorded event: ${state.label} ($age); detections ${counts[0]}; accepted previews ${counts[1]}; " +
                 "continuity losses ${counts[2]}; queued audio estimate ${counts[3]} ms" +
                 (if (counts.size >= 7) "; audio frames ${counts[4]}; non-quiet frames ${counts[5]}; action requests ${counts[6]}" else "") +
                 (if (counts.size >= 9) "; personal profile ${counts[7] == 1L}; personal detections ${counts[8]}" else "") +

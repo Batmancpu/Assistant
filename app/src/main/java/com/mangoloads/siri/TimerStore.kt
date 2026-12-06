@@ -45,7 +45,7 @@ internal class TimerStore(private val context: Context) {
         val expired = timers.filter { !it.paused && it.remaining(now) == 0L }
         val active = timers - expired.toSet()
         if (expired.isNotEmpty()) {
-            if (notifyElapsed(expired.size)) save(active)
+            if (try { notifyElapsed(expired.size) } catch (e: Exception) { FridayTrace.exception(context, TraceSource.ACTION, e, 3L); false }) save(active)
             else { schedule(active); return@synchronized }
         }
         schedule(active)
@@ -135,6 +135,10 @@ internal class TimerStore(private val context: Context) {
 
 class FridayTimerReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        try { TimerStore(context).reconcile() } catch (_: Exception) { }
+        val pending = goAsync()
+        Thread({
+            try { TimerStore(context).reconcile() } catch (e: Exception) { FridayTrace.exception(context, TraceSource.ACTION, e, 3L) }
+            finally { pending.finish() }
+        }, "friday-timer-reconcile").start()
     }
 }

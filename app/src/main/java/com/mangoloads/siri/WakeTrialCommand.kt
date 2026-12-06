@@ -31,7 +31,7 @@ internal data class WakeTrialCommand(val kind: String, val value: Int) {
             Regex("^hey\\s+friday[,.!?;:]*$", RegexOption.IGNORE_CASE).matches(raw.trim())
 
         fun trialText(raw: String, personalOnly: Boolean, verifiedIsolatedWake: Boolean): String =
-            if (personalOnly || verifiedIsolatedWake) raw else fullCommand(raw) ?: WakeTail.command(raw)
+            if (personalOnly || verifiedIsolatedWake) raw else fullCommand(raw) ?: WakeDispatchPolicy.reviewTail(raw)
 
         fun directAfterWake(raw: String, parsed: NativeCommand, personalOnly: Boolean,
                             verifiedIsolatedWake: Boolean): WakeTrialCommand? =
@@ -65,6 +65,20 @@ internal object WakeDispatchPolicy {
         }
 
     fun reviewFresh(issued: Long, now: Long): Boolean = issued > 0 && now >= issued && now - issued <= 20_000L
+
+    /** A real native KWS hit permits a bounded suffix search for review only, not direct execution. */
+    fun reviewTail(raw: String): String {
+        val known = WakeTail.command(raw)
+        if (NativeCommandParser.parse(known) != null) return known
+        val words = raw.trim().split(Regex("\\s+"))
+        if (words.size < 2 || words.size > 24) return known
+        val candidates = (1..minOf(4, words.lastIndex)).mapNotNull { n ->
+            val prefix = words.take(n).joinToString(" ").trimEnd(',', '.', '!', '?')
+            val tail = words.drop(n).joinToString(" ")
+            if (canRetryAfterWake(prefix)) NativeCommandParser.parse(tail)?.let { it to tail } else null
+        }
+        return if (candidates.map { it.first }.distinct().size == 1) candidates.first().second else known
+    }
 
     /** A mis-transcribed isolated wake can request another command utterance,
      * but never grants automatic execution on that fallback path. */

@@ -34,6 +34,7 @@ class FridayAssistantService : VoiceInteractionService() {
             }, Context.RECEIVER_NOT_EXPORTED)
             registered = true
         }
+        if (WakeLifecycle.awake(this)) sendBroadcast(Intent(this, WakeLifecycleReceiver::class.java).setAction(WakeLifecycleReceiver.UNLOCK))
     }
     override fun onShutdown() {
         if (registered) { unregisterReceiver(screenEvents); registered = false }

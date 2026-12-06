@@ -14,6 +14,11 @@ internal class ReminderPanel(private val activity: Activity, private val allowed
     private val store = ReminderStore(activity)
     private var open: AlertDialog? = null
 
+    fun resume() {
+        if (!allowed()) return
+        Thread({ try { store.reconcile() } catch (e: Exception) { FridayTrace.exception(activity, TraceSource.ACTION, e, 4L) } }, "friday-reminder-resume").start()
+    }
+
     fun show() {
         if (!allowed()) return
         try {

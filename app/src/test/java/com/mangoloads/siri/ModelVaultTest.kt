@@ -71,6 +71,22 @@ class ModelVaultTest {
         assertTrue(vault.verify(vault.install(archive(entries)) {}))
     }
 
+    @Test fun repairsCorruptPresentModelAndCancelsWithoutDestroyingPrevious() {
+        val vault = vault()
+        val installed = vault.install(archive(entries)) {}
+        File(installed, "encoder.onnx").writeBytes(byteArrayOf(7))
+        assertFalse(vault.verify(installed))
+        assertThrows(IllegalStateException::class.java) {
+            vault.installWhile(archive(entries), { false }) { fail("Cancelled") }
+        }
+        assertArrayEquals(byteArrayOf(7), File(installed, "encoder.onnx").readBytes())
+        assertTrue(vault.verify(vault.install(archive(entries)) {}))
+        val backup = File(folder.root, ".previous-test-revision")
+        assertTrue(installed.renameTo(backup))
+        assertEquals(installed, vault.install(archive(entries)) { fail("Recovered verified model should be reused") })
+        assertFalse(backup.exists())
+    }
+
     @Test fun failedSmokeTestLeavesNoInstalledRevisionAndAllowsRetry() {
         val vault = vault()
         assertThrows(IllegalStateException::class.java) { vault.install(archive(entries)) { error("Native initialization failed") } }

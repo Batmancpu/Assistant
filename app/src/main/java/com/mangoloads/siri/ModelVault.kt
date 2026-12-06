@@ -26,7 +26,10 @@ internal class ModelVault(
     private companion object { val importLock = Any() }
 
     /** Called on the model executor before constructing JNI objects. */
-    fun verify(directory: File): Boolean = synchronized(importLock) {
+    fun verify(directory: File): Boolean = verifyWhile(directory) { true }
+
+    fun verifyWhile(directory: File, keepGoing: () -> Boolean): Boolean = synchronized(importLock) {
+        if (!keepGoing()) return false
         if (directory != installed()) return false
         val stamps = hashes.keys.map { name ->
             val file = File(directory, name)
@@ -40,6 +43,7 @@ internal class ModelVault(
             val digest = MessageDigest.getInstance("SHA-256")
             file.inputStream().buffered().use { input ->
                 while (true) {
+                    if (!keepGoing()) return false
                     val size = input.read(buffer)
                     if (size < 0) break
                     digest.update(buffer, 0, size)
@@ -47,17 +51,27 @@ internal class ModelVault(
             }
             if (digest.digest().joinToString("") { "%02x".format(it) } != expected) return false
         }
+        if (!keepGoing()) return false
         lastVerified = stamps
         true
     }
 
     fun reset(): Boolean = synchronized(importLock) {
         lastVerified = null
-        File(root, revision).deleteRecursively() && File(root, ".incoming").deleteRecursively()
+        File(root, revision).deleteRecursively() && File(root, ".incoming").deleteRecursively() &&
+            File(root, ".previous-$revision").deleteRecursively()
     }
 
-    fun install(input: InputStream, smokeTest: (File) -> Unit): File = synchronized(importLock) {
-        installed()?.let { if (verify(it)) return it }
+    fun install(input: InputStream, smokeTest: (File) -> Unit): File = installWhile(input, { true }, smokeTest)
+
+    fun installWhile(input: InputStream, keepGoing: () -> Boolean, smokeTest: (File) -> Unit): File = synchronized(importLock) {
+        check(keepGoing())
+        val destination = File(root, revision)
+        val previous = File(root, ".previous-$revision")
+        // Recover the pre-commit destination after process death between the two renames.
+        if (!destination.exists() && previous.exists()) check(previous.renameTo(destination))
+        installed()?.let { if (verifyWhile(it, keepGoing)) { previous.deleteRecursively(); return it } }
+        check(keepGoing())
         check(root.isDirectory || root.mkdirs())
         val requiredSpace = if (revision.startsWith("gigaspeech-kws")) 24L * 1024 * 1024 else MIN_IMPORT_SPACE
         check(root.usableSpace >= requiredSpace) { "Insufficient model storage" }
@@ -69,7 +83,7 @@ internal class ModelVault(
         val payload = File(staging, "payload")
         try {
             check(payload.mkdir())
-            copyBounded(input, zip, MAX_PACK_BYTES)
+            copyBounded(input, zip, MAX_PACK_BYTES, keepGoing = keepGoing)
             ZipFile(zip).use { archive ->
                 val required = hashes.keys + "model.properties"
                 val entries = archive.entries().toList()
@@ -81,13 +95,13 @@ internal class ModelVault(
                 for ((name, expected) in hashes) {
                     val entry = archive.getEntry(name)
                     archive.getInputStream(entry).use { source ->
-                        require(copyBounded(source, File(payload, name), entry.size, exact = true) == expected) { "Invalid model hash" }
+                        require(copyBounded(source, File(payload, name), entry.size, exact = true, keepGoing = keepGoing) == expected) { "Invalid model hash" }
                     }
                 }
             }
+            check(keepGoing())
             smokeTest(payload)
-            val destination = File(root, revision)
-            val previous = File(root, ".previous-$revision")
+            check(keepGoing())
             if (previous.exists()) check(previous.deleteRecursively())
             if (destination.exists()) check(destination.renameTo(previous)) { "Could not stage existing model" }
             if (!payload.renameTo(destination)) {
@@ -102,12 +116,13 @@ internal class ModelVault(
         }
     }
 
-    private fun copyBounded(source: InputStream, destination: File, limit: Long, exact: Boolean = false): String {
+    private fun copyBounded(source: InputStream, destination: File, limit: Long, exact: Boolean = false, keepGoing: () -> Boolean): String {
         val digest = MessageDigest.getInstance("SHA-256")
         FileOutputStream(destination).use { output ->
             val buffer = ByteArray(64 * 1024)
             var count = 0L
             while (true) {
+                check(keepGoing()) { "Model work cancelled" }
                 val read = source.read(buffer)
                 if (read < 0) break
                 count += read

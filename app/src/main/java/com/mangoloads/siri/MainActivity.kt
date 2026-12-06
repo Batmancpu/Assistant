@@ -55,6 +55,11 @@ open class MainActivity : Activity() {
     private val setupStep get() = setupPrefs.getInt("step", 0).coerceIn(0, 9)
     private fun nextSetup() { setupPrefs.edit().putInt("step", (setupStep + 1).coerceAtMost(9)).apply(); renderSetup() }
     private var importing = false
+    private var asrVerified: Boolean? = null
+    private var wakeVerified: Boolean? = null
+    @Volatile private var modelWorkCancelled = false
+    private fun readyAsr() = vault.installed()?.takeIf { asrVerified != false }
+    private fun readyWake() = wakeVault.installed()?.takeIf { wakeVerified != false }
     private var bootstrapAvailable = false
     private var bootstrapStatus: String? = null
     private lateinit var modelButton: Button
@@ -112,6 +117,8 @@ open class MainActivity : Activity() {
             requestedPermissionCode = null
             requestedPermissions = emptySet()
             permissionInFlight = false
+            modelWorkCancelled = true
+            feedback.close()
             WakeLifecycle.suspend(this@MainActivity)
             suspendCapture("Phone locked")
             renderAccess()
@@ -181,7 +188,7 @@ open class MainActivity : Activity() {
         layout.addView(button)
         modelButton = Button(this).apply {
             setOnClickListener {
-                if (!canUseFriday() || !power.enabled || thermallyLimited || importing || workerActive || vault.installed() != null) return@setOnClickListener
+                if (!canUseFriday() || !power.enabled || thermallyLimited || importing || workerActive || readyAsr() != null) return@setOnClickListener
                 val selected = pickedPack
                 if (selected == null) {
                     if (bootstrapAvailable) provisionBundledModels() else choosePack(201)
@@ -208,6 +215,7 @@ open class MainActivity : Activity() {
                                 return@setPositiveButton
                             }
                             val (asrRemoved, wakeRemoved) = lease.use { vault.reset() to wakeVault.reset() }
+                            asrVerified = false; wakeVerified = false
                             status.text = if (asrRemoved && wakeRemoved) "Choose the ASR model pack to continue" else "Could not remove all model files"
                             renderModel()
                             if (bootstrapAvailable) provisionBundledModels()
@@ -222,7 +230,7 @@ open class MainActivity : Activity() {
             setOnClickListener {
                 if (!canUseFriday() || importing || workerActive) return@setOnClickListener
                 val selected = pickedWakePack
-                if (wakeVault.installed() == null) {
+                if (readyWake() == null) {
                     if (bootstrapAvailable) provisionBundledModels()
                     else if (selected == null) choosePack(202) else importModel(selected, wake = true)
                 } else beginVoiceTraining(liveCheck = true)
@@ -480,10 +488,10 @@ open class MainActivity : Activity() {
             setOnClickListener {
                 if (!canUseFriday()) return@setOnClickListener
                 val s = gate.snapshot()
-                val snapshot = "Friday $buildVersion\nAndroid SDK: ${android.os.Build.VERSION.SDK_INT}\nModel provisioned: ${vault.installed() != null}\nMicrophone permission: ${permitted()}\n" + "Engine: sherpa-onnx 2.0.3 / Zipformer2 English (mixed precision)\n" +
+                val snapshot = "Friday $buildVersion\nAndroid SDK: ${android.os.Build.VERSION.SDK_INT}\nModel provisioned: ${readyAsr() != null}; integrity ${asrVerified ?: "not checked in this activity"}\nMicrophone permission: ${permitted()}\n" + "Engine: sherpa-onnx 2.0.3 / Zipformer2 English (mixed precision)\n" +
                     "State: ${s.state}; reason: ${s.reason}; generation: ${s.generation}\n" +
                     "Accepted previews: ${s.accepted}; rejected: ${s.rejected}\n" +
-                    "Wake model provisioned: ${wakeVault.installed() != null}\nAssistant role held: ${assistantRoleHeld()}\nActive assistant service: ${assistantSelected()}\n" +
+                    "Wake model provisioned: ${readyWake() != null}\nAssistant role held: ${assistantRoleHeld()}\nActive assistant service: ${assistantSelected()}\n" +
                     "Notifications: ${checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED}\n" +
                     "Exact alarms: ${getSystemService(android.app.AlarmManager::class.java)?.canScheduleExactAlarms() == true}\n" +
                     "Write settings: ${android.provider.Settings.System.canWrite(this@MainActivity)}\nMedia access: ${mediaAccessGranted()}\n" +
@@ -848,7 +856,7 @@ open class MainActivity : Activity() {
         if (::permissionStatus.isInitialized) permissionStatus.text = snapshot.summary() +
             "\nPermissions do not guarantee that a command is supported or that the microphone is available."
         step = SetupFlow.advance(step, snapshot.completedSetupSteps() + setOfNotNull(
-            0.takeIf { vault.installed() != null && wakeVault.installed() != null },
+            0.takeIf { readyAsr() != null && readyWake() != null },
             4.takeIf { setupTrainingFinished || setupPrefs.getBoolean("training-completed", false) }
         ))
         if (step != setupStep) setupPrefs.edit().putInt("step", step).apply()
@@ -881,7 +889,7 @@ open class MainActivity : Activity() {
         when (step) {
             0 -> {
                 title = "Prepare offline models"
-                val asrMissing = vault.installed() == null
+                val asrMissing = readyAsr() == null
                 body = if (bootstrapAvailable) "Friday verifies the included speech models. Existing models are kept."
                     else if (asrMissing) "Choose the compatible speech model ZIP from the project's recovery release. Do not extract it."
                     else "Choose the compatible Hey Friday wake model ZIP. Existing speech model is kept."
@@ -912,7 +920,7 @@ open class MainActivity : Activity() {
         if (!canUseFriday() || !power.enabled || importing || workerActive || thermallyLimited || acousticCalibration.active()) {
             FridayTrace.event(this, TraceSource.WAKE, TraceEvent.START_BLOCKED, canUseFriday().bit(), power.enabled.bit(), thermallyLimited.bit(), (workerActive || importing).bit(), permitted().bit()); return
         }
-        if (vault.installed() == null || wakeVault.installed() == null) { status.text = "Offline models are not ready"; return }
+        if (readyAsr() == null || readyWake() == null) { status.text = "Offline models are not ready"; return }
         val permissions = arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
             .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (permissions.isNotEmpty()) { requestFor(106, *permissions.toTypedArray()); return }
@@ -927,7 +935,7 @@ open class MainActivity : Activity() {
 
     private fun beginVoiceTraining(liveCheck: Boolean = false) {
         if (!canUseFriday() || !power.enabled || workerActive || importing || thermallyLimited) return
-        if (wakeVault.installed() == null) { status.text = "Wake model not ready"; return }
+        if (readyWake() == null) { status.text = "Wake model not ready"; return }
         if (!permitted()) { requestFor(if (liveCheck) 111 else 108, Manifest.permission.RECORD_AUDIO); return }
         hideConfirmation()
         FridayTrace.event(this, TraceSource.TRAINING, TraceEvent.STOP_REQUEST)
@@ -1043,8 +1051,8 @@ open class MainActivity : Activity() {
         }
         if (canUseFriday() && selected != null && !importing && !workerActive && power.enabled && !thermallyLimited) {
             when (requestCode) {
-                201 -> if (vault.installed() == null) { importModel(selected); return }
-                202 -> if (wakeVault.installed() == null) { importModel(selected, wake = true); return }
+                201 -> if (readyAsr() == null) { importModel(selected); return }
+                202 -> if (readyWake() == null) { importModel(selected, wake = true); return }
             }
         }
         if (canUseFriday()) renderModel()
@@ -1062,7 +1070,7 @@ open class MainActivity : Activity() {
     private fun renderModel() {
         val enabled = power.enabled && !thermallyLimited
         powerButton.text = if (power.enabled) "Turn Friday off" else "Allow manual listening"
-        val ready = vault.installed() != null
+        val ready = readyAsr() != null
         modelButton.visibility = if (ready) View.GONE else View.VISIBLE
         modelButton.isEnabled = enabled && !importing
         modelButton.text = when {
@@ -1074,12 +1082,12 @@ open class MainActivity : Activity() {
         wakeButton.visibility = if (ready) View.VISIBLE else View.GONE
         wakeButton.isEnabled = enabled && !importing && !workerActive
         wakeButton.text = when {
-            wakeVault.installed() != null -> "Live ${WakeConfig.PHRASE} check"
+            readyWake() != null -> "Live ${WakeConfig.PHRASE} check"
             bootstrapAvailable -> "Retry offline wake model setup"
             pickedWakePack != null -> "Install selected wake pack"
             else -> "Choose offline wake pack"
         }
-        enrollmentButton.visibility = if (ready && wakeVault.installed() != null) View.VISIBLE else View.GONE
+        enrollmentButton.visibility = if (ready && readyWake() != null) View.VISIBLE else View.GONE
         enrollmentButton.isEnabled = enabled && !workerActive && !importing
         enrollmentButton.text = "Train Hey Friday"
         practiceButton.isEnabled = enabled && ready && !workerActive && !importing
@@ -1088,39 +1096,89 @@ open class MainActivity : Activity() {
         renderSetup()
     }
 
+    /** Verification is off the UI thread, cancellable on screen-off, and precedes a ready claim.
+     * A thin APK never downloads missing weights: it exposes the compatible recovery picker. */
     private fun provisionBundledModels() {
-        if (!bootstrapAvailable || importing || workerActive || !WakeLifecycle.awake(this)) return
-        if (vault.installed() != null && wakeVault.installed() != null) return
+        if (!canUseFriday() || !power.enabled || importing || workerActive || acousticCalibration.active()) return
+        if (asrVerified != null && wakeVerified != null &&
+            (!bootstrapAvailable || asrVerified == true && wakeVerified == true)) return
         FridayTrace.event(this, TraceSource.SETUP, TraceEvent.MODEL_INSTALL, 0L, 0L)
         importing = true
-        bootstrapStatus = "Preparing offline models…"
-        if (canUseFriday()) {
-            status.text = bootstrapStatus
-            renderModel()
-        }
+        modelWorkCancelled = false
+        bootstrapStatus = "Checking offline models…"
+        status.text = bootstrapStatus
+        renderModel()
         Thread({
+            var asrOk: Boolean? = null
+            var wakeOk: Boolean? = null
+            val keepGoing = modelWorkGuard()
             val message = try {
-                // Only validates and copies public model bytes. No microphone, JNI or personal data.
-                if (vault.installed() == null) assets.open("bootstrap/asr.zip").use { vault.install(it, ::smokeAsr) }
-                if (wakeVault.installed() == null) assets.open("bootstrap/kws.zip").use { wakeVault.install(it, ::smokeWake) }
-                "Offline models ready"
+                asrOk = vault.installed()?.let { vault.verifyWhile(it, keepGoing) } ?: false
+                check(keepGoing())
+                wakeOk = wakeVault.installed()?.let { wakeVault.verifyWhile(it, keepGoing) } ?: false
+                check(keepGoing())
+                if (bootstrapAvailable && (asrOk != true || wakeOk != true)) {
+                    // Model replacement must never race a live JNI reader. Suspend wake on main,
+                    // then acquire the existing cross-process kernel lease on this worker.
+                    runOnUiThread { WakeLifecycle.suspend(this) }
+                    val lease = modelImportLease(keepGoing) ?: error("Microphone resources still in use")
+                    lease.use {
+                        if (asrOk != true) {
+                            assets.open("bootstrap/asr.zip").use { vault.installWhile(it, keepGoing, ::smokeAsr) }
+                            asrOk = true
+                        }
+                        if (wakeOk != true) {
+                            assets.open("bootstrap/kws.zip").use { wakeVault.installWhile(it, keepGoing, ::smokeWake) }
+                            wakeOk = true
+                        }
+                    }
+                }
+                if (asrOk == true && wakeOk == true) "Offline models verified"
+                else "Missing or corrupted model. Choose the matching recovery ZIP."
             } catch (e: Exception) {
                 FridayTrace.exception(this, TraceSource.SETUP, e, 2L)
-                "Offline setup could not finish. Free storage and retry."
+                if (!keepGoing()) "Model check paused" else "Model check or repair failed. Check storage and recovery pack."
             } catch (e: LinkageError) {
                 FridayTrace.exception(this, TraceSource.SETUP, e, 2L)
                 "Native model runtime unavailable"
             }
-            FridayTrace.event(this, TraceSource.SETUP, TraceEvent.MODEL_INSTALL, 1L, (message == "Offline models ready").bit())
+            val complete = keepGoing()
+            FridayTrace.event(this, TraceSource.SETUP, TraceEvent.MODEL_INSTALL, 1L, (complete && asrOk == true && wakeOk == true).bit())
             runOnUiThread {
                 importing = false
+                if (complete) { asrVerified = asrOk; wakeVerified = wakeOk }
                 bootstrapStatus = message
                 if (!isDestroyed && canUseFriday()) {
                     status.text = message
                     renderModel()
+                    if (complete && javaClass == MainActivity::class.java && asrOk == true && wakeOk == true) WakeLifecycle.resume(this)
                 }
             }
         }, "friday-offline-bootstrap").start()
+    }
+
+    private fun modelWorkGuard(): () -> Boolean {
+        var lastCheck = 0L
+        var awake = true
+        return {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastCheck >= 100L || lastCheck == 0L) {
+                awake = WakeLifecycle.awake(this) && power.enabled
+                lastCheck = now
+            }
+            !modelWorkCancelled && awake
+        }
+    }
+
+    private fun modelImportLease(keepGoing: () -> Boolean): MicrophoneLease? {
+        val deadline = SystemClock.elapsedRealtime() + 3000L
+        while (keepGoing()) {
+            val lease = MicrophoneLease.acquire(this)
+            if (lease != null) return lease
+            if (SystemClock.elapsedRealtime() >= deadline) break
+            Thread.sleep(50)
+        }
+        return null
     }
 
     private fun smokeAsr(model: File) {
@@ -1142,13 +1200,17 @@ open class MainActivity : Activity() {
     private fun importModel(uri: Uri, wake: Boolean = false) {
         if (wake) pickedWakePack = null else pickedPack = null
         importing = true
+        modelWorkCancelled = false
+        WakeLifecycle.suspend(this)
         renderModel()
         Thread({
+            val keepGoing = modelWorkGuard()
             val message = try {
                 val input = contentResolver.openInputStream(uri) ?: error("Model file unavailable")
                 input.use {
                     val destination = if (wake) wakeVault else vault
-                    destination.install(it, if (wake) ::smokeWake else ::smokeAsr)
+                    val lease = modelImportLease(keepGoing) ?: error("Microphone resources still in use")
+                    lease.use { destination.installWhile(it, keepGoing, if (wake) ::smokeWake else ::smokeAsr) }
                 }
                 "Model ready"
             } catch (_: Exception) {
@@ -1158,6 +1220,7 @@ open class MainActivity : Activity() {
             }
             runOnUiThread {
                 importing = false
+                if (message == "Model ready") { if (wake) wakeVerified = true else asrVerified = true }
                 if (!isDestroyed && canUseFriday()) {
                     status.text = message
                     renderModel()
@@ -1194,17 +1257,19 @@ open class MainActivity : Activity() {
         feedback.close()
         power.stopListening(powerListener)
         getSystemService(PowerManager::class.java)?.removeThermalStatusListener(thermalListener)
+        modelWorkCancelled = true
         super.onDestroy()
     }
 
     override fun onResume() {
         super.onResume()
         FridayTrace.event(this, TraceSource.APP, TraceEvent.RESUME)
-        FridayTrace.event(this, TraceSource.SETUP, TraceEvent.SETUP, setupStep.toLong(), assistantSelected().bit(), permitted().bit(), (vault.installed() != null && wakeVault.installed() != null).bit())
+        FridayTrace.event(this, TraceSource.SETUP, TraceEvent.SETUP, setupStep.toLong(), assistantSelected().bit(), permitted().bit(), (readyAsr() != null && readyWake() != null).bit())
         visible = true
         feedback.prepare()
-        provisionBundledModels()
+        if (javaClass == MainActivity::class.java) provisionBundledModels()
         timers.resume()
+        reminders.resume()
         powerChanged()
         renderAccess()
         if (canUseFriday()) {
@@ -1265,7 +1330,8 @@ open class MainActivity : Activity() {
         FridayTrace.event(this, TraceSource.APP, TraceEvent.PAUSE)
         practiceTransfer.pause()
         acousticCalibration.cancel()
-        feedback.pause()
+        modelWorkCancelled = true
+        feedback.close()
         hardware.clearContext()
         timers.pause()
         reminders.pause()
@@ -1295,7 +1361,7 @@ open class MainActivity : Activity() {
         }
         if (!power.enabled) { FridayTrace.event(this, TraceSource.NATIVE, TraceEvent.STOP_REASON, 21L); status.text = "Friday is off. Enable it manually."; return }
         if (thermallyLimited) { FridayTrace.event(this, TraceSource.NATIVE, TraceEvent.STOP_REASON, 22L); status.text = "Friday paused while the device cools"; return }
-        if (setupStep < 9 || vault.installed() == null || importing || !permitted()) {
+        if (setupStep < 9 || readyAsr() == null || importing || !permitted()) {
             FridayTrace.event(this, TraceSource.NATIVE, TraceEvent.STOP_REASON, 23L)
             status.text = "Complete Friday's setup to use the system assistant"
             renderSetup()
@@ -1321,8 +1387,8 @@ open class MainActivity : Activity() {
         }
         communications.clear()
         hideConfirmation()
-        val model = vault.installed() ?: run { FridayTrace.event(this, source, TraceEvent.MODEL_CHECK, 0L); return }
-        val wakeModel = if (wakeTest) wakeVault.installed() ?: run { FridayTrace.event(this, source, TraceEvent.MODEL_CHECK, 0L); return } else null
+        val model = readyAsr() ?: run { FridayTrace.event(this, source, TraceEvent.MODEL_CHECK, 0L); return }
+        val wakeModel = if (wakeTest) readyWake() ?: run { FridayTrace.event(this, source, TraceEvent.MODEL_CHECK, 0L); return } else null
         val manager = getSystemService(AudioManager::class.java) ?: run { status.text = "Audio manager unavailable"; return }
         gate.enable(true)
         val t = gate.activate() ?: return
@@ -1385,7 +1451,13 @@ open class MainActivity : Activity() {
                 }
                 if (callMode(manager)) { gate.suspend(StopReason.MIC_BUSY); outcome = "Microphone busy"; return@Thread }
                 stage = 2L
-                val verified = vault.verify(model) && (wakeModel == null || wakeVault.verify(wakeModel))
+                val asrGood = vault.verifyWhile(model) { gate.current(t) && power.enabled }
+                val wakeGood = wakeModel == null || wakeVault.verifyWhile(wakeModel) { gate.current(t) && power.enabled }
+                val verified = asrGood && wakeGood
+                if (gate.current(t) && !verified) runOnUiThread {
+                    if (!asrGood) asrVerified = false
+                    if (!wakeGood) wakeVerified = false
+                }
                 FridayTrace.event(this, source, TraceEvent.MODEL_CHECK, verified.bit())
                 if (!verified) {
                     gate.fail(t, StopReason.ENGINE_FAILURE)

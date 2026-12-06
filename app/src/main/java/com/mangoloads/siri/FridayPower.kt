@@ -36,7 +36,7 @@ class FridayTileService : TileService() {
     }
 
     override fun onClick() {
-        if (power.enabled) {
+        if (power.enabled && WakeLifecycle.running(this)) {
             update(power.setEnabled(false))
         } else if (isLocked) {
             unlockAndRun { enableWake() }
@@ -64,7 +64,7 @@ class FridayTileService : TileService() {
                 power.enabled -> "Awake only · not listening"
                 else -> "Off"
             }
-            state = if (power.enabled) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+            state = if (power.enabled && WakeLifecycle.running(this@FridayTileService)) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
             updateTile()
         }
     }

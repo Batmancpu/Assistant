@@ -76,7 +76,7 @@ internal class ReminderStore(private val context: Context) {
         val due = existing.filter { !it.notified && it.epochMillis(zone) <= System.currentTimeMillis() }
         var current = existing
         if (due.isNotEmpty()) {
-            if (notifyDue(due.size)) {
+            if (try { notifyDue(due.size) } catch (e: Exception) { FridayTrace.exception(context, TraceSource.ACTION, e, 4L); false }) {
                 current = existing.map { if (it in due) it.copy(notified = true) else it }
                 store(current)
             } else { schedule(existing.filterNot { it in due }); return@synchronized }
@@ -191,7 +191,7 @@ class FridayReminderReceiver : BroadcastReceiver() {
         // Alarms and clock changes update encrypted reminder state without displaying content.
         val pending = goAsync()
         Thread({
-            try { ReminderStore(context).reconcile() } catch (_: Exception) { }
+            try { ReminderStore(context).reconcile() } catch (e: Exception) { FridayTrace.exception(context, TraceSource.ACTION, e, 4L) }
             finally { pending.finish() }
         }, "friday-reminders").start()
     }

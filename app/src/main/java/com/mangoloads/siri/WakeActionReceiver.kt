@@ -23,18 +23,22 @@ internal object HandsFreeTrial {
     fun begin(context: Context): String? {
         WakeCommandReview.clear(context)
         val token = UUID.randomUUID().toString()
-        return token.takeIf { prefs(context).edit().putString("session", token).putLong("last-issue", 0).remove("outcome").remove("manual-resume").commit() }
+        if (!prefs(context).edit().putString("session", token).putLong("last-issue", 0).remove("outcome").remove("manual-resume").commit()) return null
+        if (!WakeRuntimePermit.write(context, token)) { revoke(context); return null }
+        return token
     }
 
     fun revoke(context: Context) {
         WakeCommandReview.clear(context)
         WakeBackgroundExecutor.clear()
+        WakeRuntimePermit.clear(context)
         prefs(context).edit().remove("session").remove("last-issue").remove("manual-resume").commit()
     }
 
     /** Revoke old wake action authority before yielding the recorder. A resume permit is one-shot. */
     fun pauseForManual(context: Context, wasRunning: Boolean): String? {
         WakeCommandReview.clear(context)
+        WakeRuntimePermit.clear(context)
         val p = prefs(context)
         val permit = if (wasRunning && p.getString("session", null) != null) UUID.randomUUID().toString() else null
         val editor = p.edit().remove("session").remove("last-issue").remove("manual-resume")
@@ -49,12 +53,12 @@ internal object HandsFreeTrial {
     }
 
     fun sessionCurrent(context: Context, session: String?): Boolean =
-        session != null && prefs(context).getString("session", null) == session && FridayPower(context).enabled
+        session != null && prefs(context).getString("session", null) == session && FridayPower(context).enabled && WakeRuntimePermit.valid(context, session)
 
     fun consume(context: Context, session: String?, issued: Long): Boolean {
         val p = prefs(context)
         val blocked = when {
-            session == null || p.getString("session", null) != session -> 1L
+            session == null || p.getString("session", null) != session || !WakeRuntimePermit.valid(context, session) -> 1L
             !FridayPower(context).enabled -> 2L
             !WakeTrialCommand.fresh(issued, SystemClock.elapsedRealtime(), p.getLong("last-issue", 0)) -> 3L
             else -> 0L

@@ -1210,7 +1210,7 @@ open class MainActivity : Activity() {
                 input.use {
                     val destination = if (wake) wakeVault else vault
                     val lease = modelImportLease(keepGoing) ?: error("Microphone resources still in use")
-                    lease.use { destination.installWhile(it, keepGoing, if (wake) ::smokeWake else ::smokeAsr) }
+                    lease.use { destination.installWhile(input, keepGoing, if (wake) ::smokeWake else ::smokeAsr) }
                 }
                 "Model ready"
             } catch (_: Exception) {

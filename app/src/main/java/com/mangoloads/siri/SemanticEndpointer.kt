@@ -66,7 +66,7 @@ internal class SemanticEndpointer {
             is NativeCommand.Timer, is NativeCommand.Alarm, is NativeCommand.Calculation -> 320
             is NativeCommand.Communication, is NativeCommand.ReminderDraft -> 600
             null -> {
-                if (partial.startsWith("set a timer for") || partial.startsWith("set an alarm for") ||
+                if (Regex("^(?:set (?:a )?timer for|start (?:a )?timer for|timer for)(?: |$)").containsMatchIn(partial) || partial.startsWith("set an alarm for") ||
                     partial.startsWith("remind me") || partial.startsWith("calculate") || partial.endsWith(" actually")) return false
                 600
             }

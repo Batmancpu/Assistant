@@ -50,7 +50,7 @@ class BackgroundWakeService : Service() {
     }
     private val terminal = AtomicReference(WakeTrialState.STOPPED)
     private val activeRecorder = AtomicReference<AudioRecord?>()
-    private val frames = ArrayBlockingQueue<Frame>(100)
+    private val frames = ArrayBlockingQueue<Frame>(150)
     private var worker: Thread? = null
     @Volatile private var actionSession: String? = null
     @Volatile private var lastEvent = "Awaiting wake phrase"
@@ -199,7 +199,7 @@ class BackgroundWakeService : Service() {
             captureEnding.set(true)
             lastEvent = "Microphone yielded; waiting for availability"
             // For the explicit handshake, the decoder owns stop/release and acknowledges only after cleanup.
-            if (!deferStop) haltRecorder()
+            // The decoder observes yielded and performs all native stop/release work.
         }
         availability.offer(Unit)
     }
@@ -241,7 +241,8 @@ class BackgroundWakeService : Service() {
         var stage = 1L
         var nextAttemptAt = 0L
         var retryDelay = 350L
-        var deadRecoveries = 0
+        val models = WakeModelFiles(this)
+        var recoveries = 0
         var resuming = false
         try {
             while (!stop.get() && awaitMicrophone(nextAttemptAt)) {
@@ -262,7 +263,6 @@ class BackgroundWakeService : Service() {
                         }
                         lease.use {
                             stage = 2L
-                            val models = WakeModelFiles(this)
                             val wake = models.wake.installed()?.takeIf(models.wake::verify) ?: error("Wake model unavailable")
                             val asr = models.asr.installed()?.takeIf(models.asr::verify) ?: error("Speech model unavailable")
                             FridayTrace.event(this, TraceSource.WAKE, TraceEvent.MODEL_CHECK, 1L)
@@ -276,8 +276,8 @@ class BackgroundWakeService : Service() {
                     // Both the recorder and kernel microphone lease have been cleaned up.
                     keyboardMic.releaseWake()
                 }
-                if (stop.get() || discontinuity.get()) break
-                if (yielded.get()) {
+                if (stop.get()) break
+                if (yielded.get() && !discontinuity.get()) {
                     // listen() has closed recorder, queue, models and acoustic evidence before this point.
                     report.micYields++
                     report.estimatedQueueMillis = 0
@@ -288,16 +288,22 @@ class BackgroundWakeService : Service() {
                     resuming = true
                     continue
                 }
-                if (deadRecorder.get() && deadRecoveries++ == 0) {
+                if (deadRecorder.get() || discontinuity.get()) {
+                    if (SystemClock.elapsedRealtime() - attemptStart >= 10_000L) recoveries = 0
                     report.discontinuities++
+                    if (++recoveries > 4) {
+                        end("Repeated microphone or audio continuity failure", WakeTrialState.LOST)
+                        break
+                    }
+                    report.estimatedQueueMillis = 0
                     report.write(WakeTrialState.RECOVERING)
                     publish("Reconnecting microphone")
-                    nextAttemptAt = SystemClock.elapsedRealtime() + 200L
+                    nextAttemptAt = SystemClock.elapsedRealtime() + (350L shl (recoveries - 1)).coerceAtMost(2800L)
                     deadRecorder.set(false)
+                    discontinuity.set(false)
                     resuming = true
                     continue
                 }
-                if (deadRecorder.get()) end("Microphone disconnected — restart Friday", WakeTrialState.BUSY)
                 break
             }
         } catch (e: Exception) {
@@ -325,6 +331,8 @@ class BackgroundWakeService : Service() {
         var reader: Thread? = null
         var recorder: AudioRecord? = null
         var recordListener: AudioManager.AudioRecordingCallback? = null
+        var warmSpeech: StreamingSpeech? = null
+        var speechLastUsed = 0L
         try {
             if (!unlockedInteractive()) { suspendForScreen(); return }
             if (stop.get() || yielded.get() || minimum <= 0) return
@@ -368,20 +376,21 @@ class BackgroundWakeService : Service() {
             var streamOrigin = -1L
             var heartbeat = SystemClock.elapsedRealtime()
             var traceHeartbeat = heartbeat
-            while (!stop.get() && !yielded.get() && !deadRecorder.get()) {
+            while (!stop.get() && !yielded.get() && !deadRecorder.get() && !discontinuity.get()) {
                 if (!unlockedInteractive()) { suspendForScreen(); break }
                 val frame = frames.poll(150, TimeUnit.MILLISECONDS) ?: continue
                 try {
                     if (streamOrigin < 0) streamOrigin = frame.firstSample
                     if (frame.firstSample - streamOrigin != history.endSample) {
                         discontinuity.set(true)
-                        end("Audio continuity lost", WakeTrialState.LOST)
+                        captureEnding.set(true)
                         break
                     }
                     countFrame(frame)
                     history.append(frame.data)
                     val now = SystemClock.elapsedRealtime()
-                    if (now - heartbeat >= 10_000) {
+                    if (warmSpeech != null && now - speechLastUsed >= 30_000L) { warmSpeech?.close(); warmSpeech = null }
+                    if (now - heartbeat >= 60_000) {
                         report.estimatedQueueMillis = frames.size * 20L
                         report.write(WakeTrialState.LISTENING)
                         heartbeat = now
@@ -404,8 +413,11 @@ class BackgroundWakeService : Service() {
                     lastEvent = if (personalHit) "Personal wake detected" else "Wake detected"
                     publish(if (personalHit) "Personal wake — say command now" else "Wake detected — listening")
                     if (unlockedInteractive()) {
-                        val result = commandTrial(asr, history, nativeHit, frame.firstSample + frame.data.size, personalHit)
-                        if (stop.get() || yielded.get() || deadRecorder.get()) break
+                        val result = commandTrial({
+                            warmSpeech ?: StreamingSpeech(asr).also { warmSpeech = it }
+                        }, history, nativeHit, frame.firstSample + frame.data.size, personalHit)
+                        speechLastUsed = SystemClock.elapsedRealtime()
+                        if (stop.get() || yielded.get() || deadRecorder.get() || discontinuity.get()) break
                         if (result != null) report.previews++
                         val command = result?.command
                         val requested = command != null && result != null && session != null && session == actionSession &&
@@ -438,7 +450,9 @@ class BackgroundWakeService : Service() {
             if (reader?.isAlive == true) stop.set(true)
             try { recordListener?.let { recorder?.unregisterAudioRecordingCallback(it) } } catch (_: RuntimeException) { }
             FridayTrace.event(this, TraceSource.WAKE, TraceEvent.KWS_SUMMARY, *detector.traceValues())
-            try { recorder?.release() } finally { try { detector.close() } finally { personal?.close() } }
+            try { recorder?.release() } finally {
+                try { warmSpeech?.close() } finally { try { detector.close() } finally { personal?.close() } }
+            }
             history.clear()
             for (frame in frames) frame.data.fill(0f)
             frames.clear()
@@ -467,7 +481,7 @@ class BackgroundWakeService : Service() {
                         break
                     }
                     PcmReadPolicy.Result.STALLED, PcmReadPolicy.Result.ERROR -> {
-                        if (!stop.get() && !captureEnding.get()) end("Microphone unavailable", WakeTrialState.BUSY)
+                        if (!stop.get() && !captureEnding.get()) deadRecorder.set(true)
                         break
                     }
                     PcmReadPolicy.Result.FRAME -> Unit
@@ -486,7 +500,7 @@ class BackgroundWakeService : Service() {
                     if (!frames.offer(frame)) {
                         frame.data.fill(0f)
                         discontinuity.set(true)
-                        end("Audio continuity lost")
+                        captureEnding.set(true)
                         break
                     }
                 }
@@ -511,9 +525,9 @@ class BackgroundWakeService : Service() {
         if (frame.data.any { abs(it) >= 0.012f }) report.nonQuietFrames++
     }
 
-    private data class TrialResult(val command: WakeTrialCommand?, val origin: WakeCommandOrigin)
+    private data class TrialResult(val command: WakeBackgroundTask?, val origin: WakeCommandOrigin)
 
-    private fun commandTrial(asr: File, history: PcmRing, hit: WakeDetection?, nextSample: Long, personalOnly: Boolean): TrialResult? {
+    private fun commandTrial(speech: () -> StreamingSpeech, history: PcmRing, hit: WakeDetection?, nextSample: Long, personalOnly: Boolean): TrialResult? {
         // The result must correspond to the contiguous capture ring, not native
         // segment-local token timestamps. Keep the strict full-wake ASR gate.
         val onset = if (personalOnly) history.endSample else hit?.let { WakeCaptureWindow.retainedStart(it, history) }
@@ -522,7 +536,10 @@ class BackgroundWakeService : Service() {
         val count = if (personalOnly) 0 else history.copyFrom(onset, retained) ?: return null
         return try {
             val init = SystemClock.elapsedRealtime()
-            StreamingSpeech(asr).use { engine ->
+            val engine = speech()
+            engine.nextUtterance()
+            engine.clearTraceCounters()
+            run {
                 FridayTrace.event(this, TraceSource.WAKE, TraceEvent.HANDOVER, count.toLong(), frames.size.toLong(), SystemClock.elapsedRealtime() - init)
                 if (count > 0) {
                     val seed = retained.copyOf(count)
@@ -534,11 +551,11 @@ class BackgroundWakeService : Service() {
                 var deadline = SystemClock.elapsedRealtime() + 10_000
                 var expected = nextSample
                 var prepareFrames = 0
-                while (!stop.get() && !yielded.get() && !deadRecorder.get() && SystemClock.elapsedRealtime() < deadline && unlockedInteractive()) {
+                while (!stop.get() && !yielded.get() && !deadRecorder.get() && !discontinuity.get() && SystemClock.elapsedRealtime() < deadline && unlockedInteractive()) {
                     val frame = frames.poll(150, TimeUnit.MILLISECONDS) ?: continue
                     try {
                         if (frame.firstSample != expected) {
-                            discontinuity.set(true); end("Audio continuity lost", WakeTrialState.LOST); return null
+                            discontinuity.set(true); captureEnding.set(true); return null
                         }
                         expected += frame.data.size
                         countFrame(frame)
@@ -579,7 +596,7 @@ class BackgroundWakeService : Service() {
                                 full -> WakeCommandOrigin.NATIVE_VERIFIED
                                 else -> WakeCommandOrigin.REVIEW_ONLY
                             }
-                            return TrialResult(WakeTrialCommand.from(parsed), origin)
+                            return TrialResult(WakeBackgroundTask.from(parsed), origin)
                         }
                     } finally {
                         frame.data.fill(0f)
@@ -595,10 +612,10 @@ class BackgroundWakeService : Service() {
         }
     }
 
-    private fun sendAction(command: WakeTrialCommand, session: String, origin: WakeCommandOrigin): Boolean = try {
+    private fun sendAction(command: WakeBackgroundTask, session: String, origin: WakeCommandOrigin): Boolean = try {
         FridayTrace.event(this, TraceSource.WAKE, TraceEvent.ACTION_REQUEST)
         sendBroadcast(Intent(this, WakeActionReceiver::class.java).setAction(WakeActionReceiver.ACTION)
-            .putExtra("kind", command.kind).putExtra("value", command.value)
+            .putExtra("kind", command.kind).putExtra("value", command.value).putExtra("argument", command.argument)
             .putExtra("session", session).putExtra("origin", origin.name).putExtra("issued", SystemClock.elapsedRealtime()))
         true
     } catch (_: RuntimeException) { false }
@@ -644,8 +661,8 @@ class BackgroundWakeService : Service() {
         terminal.set(state)
         publish(reason)
         stop.set(true)
+        captureEnding.set(true)
         availability.offer(Unit)
-        haltRecorder()
     }
 
     override fun onTrimMemory(level: Int) {

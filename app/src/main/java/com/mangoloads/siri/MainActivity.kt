@@ -297,6 +297,17 @@ open class MainActivity : Activity() {
         })
         layout.addView(Button(this).apply {
             val preferences = getSharedPreferences("friday-controls", MODE_PRIVATE)
+            fun render() { text = if (preferences.getBoolean("expanded-wake-direct", false)) "Direct verified device controls on" else "Direct verified device controls off" }
+            render()
+            setOnClickListener {
+                if (canUseFriday()) {
+                    preferences.edit().putBoolean("expanded-wake-direct", !preferences.getBoolean("expanded-wake-direct", false)).apply()
+                    render()
+                }
+            }
+        })
+        layout.addView(Button(this).apply {
+            val preferences = getSharedPreferences("friday-controls", MODE_PRIVATE)
             fun render() { text = if (preferences.getBoolean("personal-wake-direct", false)) "Personal wake: direct timers and brightness" else "Personal wake: confirm commands" }
             render()
             setOnClickListener {
@@ -888,7 +899,7 @@ open class MainActivity : Activity() {
             5 -> { title = "Accurate timer alerts"; body = "Allow exact alarms if you want precise timer and reminder alerts. You can skip this."; action = "Open alarm permissions"; run = { openSystemSettings(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, true) } }
             6 -> { title = "Device settings controls"; body = "Optional: allow Friday to change supported settings such as brightness and rotation."; action = "Allow system settings changes"; run = { openSystemSettings(android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS, true) } }
             7 -> { title = "Media controls"; body = "Optional: Android notification-listener access is needed for supported media-session controls. Friday does not inspect notification text. Already granted access is detected automatically."; action = "Open media access"; setupSkip.text = "Continue"; run = { openMediaAccess() } }
-            else -> { title = "Ready to try Friday"; body = "Test hands-free timers and brightness while your phone is awake and unlocked. Say “Hey Friday, set a timer for five minutes” or “Hey Friday, increase the brightness.” Other commands remain previews; outgoing communication still needs confirmation."; action = "Enable hands-free trial"; run = { startBackgroundTrial() } }
+            else -> { title = "Ready to try Friday"; body = "Test hands-free timers and brightness while your phone is awake and unlocked. Say “Hey Friday, set a timer for five minutes” or “Hey Friday, increase the brightness.” Other supported commands are routed to review, and outgoing communication still needs confirmation."; action = "Enable hands-free trial"; run = { startBackgroundTrial() } }
         }
         setupTitle.text = "Step ${step + 1} of 9 · $title"
         setupDetail.text = body
@@ -1201,6 +1212,35 @@ open class MainActivity : Activity() {
             practiceTransfer.resumePendingTransfer()
             if (javaClass == MainActivity::class.java && !workerActive && !importing && !acousticCalibration.active()) WakeLifecycle.resume(this)
         }
+    }
+
+    /** A notification can open only this private review task; never trusts an app-supplied command. */
+    protected fun reviewBackgroundCommand(nonce: String?) {
+        if (!canUseFriday() || !WakeBackgroundExecutor.allowed(this)) return
+        val review = WakeCommandReview.take(this, nonce) ?: return
+        val command = review.command.native() ?: return
+        if (!review.command.needsActivity()) return
+        val dialog = android.app.AlertDialog.Builder(this).setTitle("Friday · Review command")
+            .setMessage(review.command.reviewLabel())
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Continue") { _, _ ->
+                if (canUseFriday() && WakeBackgroundExecutor.allowed(this) &&
+                    HandsFreeTrial.sessionCurrent(this, review.session) &&
+                    WakeDispatchPolicy.reviewFresh(review.issued, SystemClock.elapsedRealtime())) {
+                    when (command) {
+                        is NativeCommand.ReminderDraft -> reminders.review(command)
+                        is NativeCommand.Communication -> communications.pick(command.channel)
+                        else -> {
+                            val outcome = controls.request(command)
+                            status.text = outcome
+                            showCard(if (outcome == "Handoff requested") CardPhase.REQUESTED else CardPhase.ERROR, outcome, true)
+                        }
+                    }
+                }
+            }.create()
+        noticeDialog = dialog
+        dialog.show()
+        dialog.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
     }
 
     private fun showCard(phase: CardPhase, detail: String, dismiss: Boolean = false) {

@@ -41,7 +41,7 @@ internal object NativeCommandParser {
         "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen",
         "sixteen", "seventeen", "eighteen", "nineteen")
     private val tens = listOf("twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety")
-    private val timer = Regex("set a timer for ([a-z0-9 -]+) (second|minute|hour)s?")
+    private val timer = Regex("(?:set (?:a )?timer for|start (?:a )?timer for|timer for) ([a-z0-9 -]+) (second|minute|hour)s?")
     private val alarm = Regex("set an alarm for ([a-z0-9-]+)(?:[: ]([a-z0-9-]+))? (am|pm)")
     private val launch = Regex("(?:open|launch) ([a-z0-9]+(?: [a-z0-9]+){0,4})")
     private val reminder = Regex("remind me (today|tomorrow) at ([a-z0-9-]+)(?:[: ]([a-z0-9-]+))? (am|pm) to ([a-z0-9][a-z0-9 .'-]{0,79})")
@@ -53,9 +53,12 @@ internal object NativeCommandParser {
         "decrease brightness" to DeviceControl.BRIGHTNESS_DOWN, "decrease the brightness" to DeviceControl.BRIGHTNESS_DOWN,
         "lower brightness" to DeviceControl.BRIGHTNESS_DOWN, "lower the brightness" to DeviceControl.BRIGHTNESS_DOWN,
         "make it louder" to DeviceControl.LOUDER, "make it quieter" to DeviceControl.QUIETER,
-        "pause music" to DeviceControl.MEDIA_PAUSE, "resume music" to DeviceControl.MEDIA_PLAY,
-        "next track" to DeviceControl.MEDIA_NEXT, "previous track" to DeviceControl.MEDIA_PREVIOUS,
-        "turn on flashlight" to DeviceControl.TORCH_ON, "turn off flashlight" to DeviceControl.TORCH_OFF,
+        "pause music" to DeviceControl.MEDIA_PAUSE, "pause playback" to DeviceControl.MEDIA_PAUSE,
+        "resume music" to DeviceControl.MEDIA_PLAY, "play music" to DeviceControl.MEDIA_PLAY, "resume playback" to DeviceControl.MEDIA_PLAY,
+        "next track" to DeviceControl.MEDIA_NEXT, "next song" to DeviceControl.MEDIA_NEXT,
+        "previous track" to DeviceControl.MEDIA_PREVIOUS, "previous song" to DeviceControl.MEDIA_PREVIOUS,
+        "turn on flashlight" to DeviceControl.TORCH_ON, "flashlight on" to DeviceControl.TORCH_ON,
+        "turn off flashlight" to DeviceControl.TORCH_OFF, "flashlight off" to DeviceControl.TORCH_OFF,
         "turn on auto rotate" to DeviceControl.ROTATION_ON, "turn off auto rotate" to DeviceControl.ROTATION_OFF,
         "set ringer to vibrate" to DeviceControl.RINGER_VIBRATE, "set ringer to normal" to DeviceControl.RINGER_NORMAL
     )

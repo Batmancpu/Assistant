@@ -67,7 +67,11 @@ internal class NativeControls(private val activity: Activity) {
                     entry.loadLabel(pm).toString().trim().lowercase(Locale.ROOT) == name
                 }
             }.map { ComponentName(it.activityInfo.packageName, it.activityInfo.name) }.distinct()
-        val selected = candidates.singleOrNull() ?: return null
-        return query.setComponent(selected)
+        val selected = candidates.singleOrNull()
+        if (selected != null) return query.setComponent(selected)
+        if (candidates.isEmpty() || candidates.size > 12) return null
+        // Never silently choose between matching labels. Android presents explicit choices.
+        val intents = candidates.map { Intent(query).setComponent(it) }
+        return Intent.createChooser(intents.first(), "Choose app").putExtra(Intent.EXTRA_INITIAL_INTENTS, intents.drop(1).toTypedArray())
     }
 }

@@ -73,7 +73,7 @@ internal class SemanticEndpointer {
             is NativeCommand.Device -> {
                 val device = candidate as NativeCommand.Device
                 if (device.amount == 0 && device.control in setOf(DeviceControl.VOLUME_UP, DeviceControl.VOLUME_DOWN,
-                        DeviceControl.BRIGHTNESS_UP, DeviceControl.BRIGHTNESS_DOWN)) 850 else 240
+                        DeviceControl.BRIGHTNESS_UP, DeviceControl.BRIGHTNESS_DOWN)) 700 else 240
             }
             else -> 240
         }

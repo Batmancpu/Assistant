@@ -48,7 +48,7 @@ internal class SystemCheck(private val a: Activity, private val registry: Permis
     fun show() {
         if(dialog?.isShowing==true || !WakeLifecycle.awake(a)) return
         box=LinearLayout(a).apply { orientation=LinearLayout.VERTICAL }
-        dialog=AlertDialog.Builder(a).setView(ScrollView(a).apply { addView(box) })
+        dialog=AlertDialog.Builder(a).setTitle("Friday system check").setView(ScrollView(a).apply { addView(box) })
             .setOnDismissListener { cancelled=true; dialog=null }.show()
         dialog?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         record("opened")
@@ -79,6 +79,7 @@ internal class SystemCheck(private val a: Activity, private val registry: Permis
         dialog?.setTitle("Friday · ${step+1}/11 · ${pages[step]}")
         message=label(last).apply { accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE }
         if(busy) { button("Stop this check") { cancelled=true; note("Stopping…") }; return }
+        if(step<10 && registry.snapshot().states[FridayCapability.MICROPHONE]==AccessState.SETTINGS_REQUIRED) button("Open app permissions") { a.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+a.packageName))) }
         if(!power.enabled && step<10) button("Turn Friday on") { power.setEnabled(true); render() }
         when(step) {
             in 0..4 -> {
@@ -88,6 +89,7 @@ internal class SystemCheck(private val a: Activity, private val registry: Permis
                     "Say each command directly. No wake phrase required. Actions are simulated here.",
                     "Say each entire sentence in one go. This checks the wake prefix and command together without executing.")[step])
                 if(step>0) permission(FridayCapability.MICROPHONE)
+                if(step==0) label("If the offline models are still preparing, retry in a few seconds.")
                 button(if(last.isEmpty()) "Run check" else "Run again") { runAudio() }
             }
             5 -> {

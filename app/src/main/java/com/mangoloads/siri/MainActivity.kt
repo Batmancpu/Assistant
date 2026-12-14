@@ -117,6 +117,7 @@ open class MainActivity : Activity() {
             requestedPermissionCode = null
             requestedPermissions = emptySet()
             permissionInFlight = false
+            checkPanel.interrupt()
             modelWorkCancelled = true
             feedback.close()
             WakeLifecycle.suspend(this@MainActivity)

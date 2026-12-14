@@ -8,9 +8,9 @@ Friday by Mangaloads is an offline English Android voice assistant for Android 1
 
 ## Install once, update normally
 
-**New installations:** [Download the full v0.0.35 installer (100.72 MB)](https://github.com/Batmancpu/Assistant/releases/download/v0.0.35/Friday-0.0.35-arm64.apk). Open Friday and complete offline model provisioning **before** updating. Both speech and Hey Friday models are installed into private storage.
+**Older recovery option:** [Download the full v0.0.35 installer (100.72 MB)](https://github.com/Batmancpu/Assistant/releases/download/v0.0.35/Friday-0.0.35-arm64.apk). Open Friday and complete offline model provisioning **before** updating. Both speech and Hey Friday models are installed into private storage.
 
-**Existing installations with both models ready:** add `https://github.com/Batmancpu/Assistant` to Obtainium, or [download the latest signed APK](https://github.com/Batmancpu/Assistant/releases/latest). After the one-time v0.0.35 full installer, routine releases omit unchanged model weights (v0.0.38 verified APK: 36.75 MB, about 64% smaller than the full installer). Install over the existing app; do not uninstall or clear storage. Same package and signing certificate. The APK is still a complete application binary, not a binary delta.
+**Existing installations with both models ready:** add `https://github.com/Batmancpu/Assistant` to Obtainium, or [download the latest signed APK](https://github.com/Batmancpu/Assistant/releases/latest). After the one-time v0.0.35 full installer, routine thin releases omit unchanged model weights (v0.0.39 is a full installer by request) (v0.0.38 verified APK: 36.75 MB, about 64% smaller than the full installer). Install over the existing app; do not uninstall or clear storage. Same package and signing certificate. The APK is still a complete application binary, not a binary delta.
 
 ### Offline recovery / installed the latest APK first?
 

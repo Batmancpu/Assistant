@@ -1,0 +1,299 @@
+package com.mangoloads.siri
+
+import android.app.*
+import android.content.*
+import android.media.AudioManager
+import android.os.*
+import android.provider.Settings
+import android.view.View
+import android.widget.*
+import java.security.MessageDigest
+
+internal class SystemCheck(private val a: Activity, private val registry: PermissionRegistry,
+    private val allow: (FridayCapability)->Unit, private val blocked: ()->Boolean,
+    private val enableWake: ()->Unit, private val listen: ()->Unit) {
+    private val store=a.getSharedPreferences("check-v1", Context.MODE_PRIVATE)
+    private val prefs=a.getSharedPreferences("friday-controls",Context.MODE_PRIVATE)
+    private val power=FridayPower(a)
+    private var step=store.getInt("index",0).coerceIn(0,10)
+    private var dialog: AlertDialog?=null
+    private lateinit var box: LinearLayout
+    private lateinit var message: TextView
+    private var last=""
+    @Volatile private var cancelled=false
+    @Volatile var busy=false
+        private set
+    private var document=""
+    private val pages=listOf("Offline engines","Microphone","Hey Friday","Commands without wake","Continuous speech",
+        "Language coverage","Real controls","Hands-free movie control","Keyboard handoff","Lock and unlock","Report")
+    private fun now()=SystemClock.elapsedRealtime()
+    @Synchronized private fun record(line:String) {
+        val old=store.getString("log","").orEmpty()
+        store.edit().putString("log",(old+"${now()} stage=$step $line\n").takeLast(48000)).apply()
+    }
+    private fun note(text:String) {
+        last=text
+        message.text=text
+    }
+    private fun label(s:String)=TextView(a).apply { text=s; textSize=17f; setPadding(20,12,20,12); box.addView(this) }
+    private fun button(s:String, action:()->Unit) {
+        box.addView(Button(a).apply {
+            text=s; isAllCaps=false
+            setOnClickListener {
+                if(!WakeLifecycle.awake(a)) return@setOnClickListener
+                try { action() } catch(e:Exception) { record("unavailable=${e.javaClass.simpleName}"); note("Unavailable. Retry or skip this step.") }
+            }
+        })
+    }
+    fun show() {
+        if(dialog?.isShowing==true || !WakeLifecycle.awake(a)) return
+        box=LinearLayout(a).apply { orientation=LinearLayout.VERTICAL }
+        dialog=AlertDialog.Builder(a).setView(ScrollView(a).apply { addView(box) })
+            .setOnDismissListener { cancelled=true; dialog=null }.show()
+        dialog?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        record("opened")
+        render()
+    }
+    fun interrupt() { cancelled=true; if(dialog?.isShowing==true) record("paused busy=$busy") }
+    fun close() { interrupt(); dialog?.dismiss() }
+    fun refresh() {
+        if(dialog?.isShowing==true && !busy && WakeLifecycle.awake(a)) {
+            record("resume running=${WakeLifecycle.running(a)} granted=${registry.snapshot().states}")
+            render()
+        }
+    }
+    private fun advance(verdict:String) {
+        record(verdict)
+        step=(step+1).coerceAtMost(10)
+        store.edit().putInt("index",step).apply()
+        last=""
+        render()
+    }
+    private fun permission(cap:FridayCapability) {
+        val state=registry.snapshot().states[cap]
+        if(state!=AccessState.GRANTED) button("Allow ${cap.title} · ${state?.label}") { record("request=$cap"); allow(cap) }
+    }
+    private fun render() {
+        if(dialog?.isShowing!=true) return
+        box.removeAllViews()
+        dialog?.setTitle("Friday · ${step+1}/11 · ${pages[step]}")
+        message=label(last).apply { accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        if(busy) { button("Stop this check") { cancelled=true; note("Stopping…") }; return }
+        if(!power.enabled && step<10) button("Turn Friday on") { power.setEnabled(true); render() }
+        when(step) {
+            in 0..4 -> {
+                label(listOf("About 4 minutes. Run each check or skip it. Only test metrics are kept. No audio or transcript is saved.",
+                    "Wait for Speak now. First stay quiet, then read the prompt.",
+                    "Read each prompt once, including the phrases that should not wake Friday.",
+                    "Say each command directly. No wake phrase required. Actions are simulated here.",
+                    "Say each entire sentence in one go. This checks the wake prefix and command together without executing.")[step])
+                if(step>0) permission(FridayCapability.MICROPHONE)
+                button(if(last.isEmpty()) "Run check" else "Run again") { runAudio() }
+            }
+            5 -> {
+                label("Automatic parser and routing checks. Nothing will execute.")
+                button("Check commands") {
+                    val t=now()
+                    var good=0
+                    for (amount in 1..100) for (target in listOf("volume","brightness")) {
+                        val cmd=NativeCommandParser.parse("increase the $target by $amount percent") as? NativeCommand.Device
+                        if(cmd!=null && cmd.amount==amount && WakeBackgroundTask.from(cmd)?.native()==cmd) good++
+                    }
+                    val rejected=listOf("don't pause","increase volume by","play and pause","increase volume by 101 percent").count { NativeCommandParser.parse(it)==null }
+                    record("roundTrip=$good/200 reject=$rejected/4 ms=${now()-t}")
+                    note("$good/200 adjustments matched. $rejected/4 invalid commands rejected.")
+                }
+            }
+            6 -> {
+                label("Try any control directly, even if speech failed. Return here after opening an app. Brightness needs manual mode. Volume and brightness are restored after the check if unchanged.")
+                permission(FridayCapability.MICROPHONE)
+                button("Listen directly · say Open Settings") {
+                    if(!registry.snapshot().granted(FridayCapability.MICROPHONE)) allow(FridayCapability.MICROPHONE)
+                    else if(blocked() || !power.enabled) note("Busy or off. Retry when ready.")
+                    else {
+                        record("manual entry"); dialog?.dismiss(); listen()
+                    }
+                }
+                label("After the voice test, return to Run Friday system check to continue here.")
+                permission(FridayCapability.WRITE_SETTINGS)
+                permission(FridayCapability.NOTIFICATIONS)
+                permission(FridayCapability.EXACT_ALARMS)
+                button("Open Settings") { action("open settings") }
+                button("Open WhatsApp") { action("open whatsapp") }
+                button("Test brightness +10%") { action("increase brightness by ten percent") }
+                button("Test volume −20%") { action("decrease volume by twenty percent") }
+                button("Schedule and cancel a test timer") { action("timer for one minute") }
+            }
+            7 -> {
+                label("Enable wake and direct controls, then play a movie. Say “Hey Friday, pause” then “Hey Friday, play”. Return here. Direct controls stay enabled until switched off.")
+                permission(FridayCapability.MICROPHONE)
+                permission(FridayCapability.NOTIFICATIONS)
+                permission(FridayCapability.MEDIA)
+                permission(FridayCapability.ASSISTANT)
+                button("Enable hands-free listening") { enableWake(); note("Start requested. Check the Friday notification for readiness."); record("wakeRequested") }
+                val expanded=prefs.getBoolean("expanded-wake-direct",false) && prefs.getBoolean("direct-local-timers",true)
+                button(if(expanded) "Disable direct device controls" else "Enable direct timers, brightness and device controls") {
+                    val editor=prefs.edit().putBoolean("expanded-wake-direct",!expanded)
+                    if(!expanded) editor.putBoolean("direct-local-timers",true)
+                    editor.apply()
+                    record("direct=${!expanded}"); render()
+                }
+                button("Test pause directly") { action("pause") }
+                button("Test play directly") { action("play") }
+            }
+            8 -> {
+                label("With wake enabled, tap below. Dictate “testing” with brrBoard, stop dictation, then try “Hey Friday”. Text here is discarded.")
+                box.addView(EditText(a).apply {
+                    hint="Tap for keyboard"; isSaveEnabled=false
+                    imeOptions=android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+                    importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+                })
+            }
+            9 -> {
+                label("With wake enabled, lock for ten seconds. Check the mic indicator disappears. Unlock and try “Hey Friday”.")
+                permission(FridayCapability.ASSISTANT)
+                label("Wake requested: ${WakeLifecycle.wanted(a)} · service running: ${WakeLifecycle.running(a)}")
+            }
+            10 -> label("Copy or save one report. It includes technical events and test results, without speech, app lists or contact data.")
+        }
+        if(step<10) {
+            if(step>=6) {
+                button("Worked · next") { advance("user=worked") }
+                button("Failed or partly worked · next") { advance("user=problem") }
+            } else if(last.isNotEmpty()) button("Next") { advance("continue") }
+            button("Skip this step") { advance("skip") }
+            button("Finish early and export") { record("early"); step=10; render() }
+        }
+        if(step>0) button("Previous") { record("back"); step--; store.edit().putInt("index",step).apply(); last=""; render() }
+        if(step==10) {
+            button("Copy complete report") { export(false) }
+            button("Save report as .txt") { export(true) }
+            button("New check…") {
+                AlertDialog.Builder(a).setMessage("Replace the previous check results?").setPositiveButton("Start over") { _,_ ->
+                    step=0; store.edit().clear().apply(); last=""; render()
+                }.setNegativeButton("Cancel",null).show()
+            }
+        }
+        button("Close and keep progress") { dialog?.dismiss() }
+        box.post { (box.parent as? ScrollView)?.scrollTo(0,0) }
+    }
+
+    private fun runAudio() {
+        if(blocked() || !power.enabled) { note("Friday is off or preparing models. Retry shortly, or skip."); render(); return }
+        if(step>0 && !registry.snapshot().granted(FridayCapability.MICROPHONE)) {
+            note("Allow microphone access, then tap Run again."); allow(FridayCapability.MICROPHONE); return
+        }
+        WakeLifecycle.suspend(a)
+        record("begin")
+        cancelled=false; busy=true; last="Preparing…"; render()
+        Thread({
+            val cpu=SystemClock.currentThreadTimeMillis()
+            val start=now()
+            var result="Recorded. Continue to the next check."
+            try {
+                CheckAudio(a,{ !cancelled },{ text -> a.runOnUiThread { if(!cancelled && busy) note(text) } },
+                    { line -> record(line)
+                        if(line.contains("unavailable") || line.contains("busy") || line.contains("silenced") || line.contains("competing") || line.contains("=false") && step==0)
+                            result="Some checks were unavailable. Details saved. Retry or continue."
+                    }).run(step)
+            } catch(e:Exception) {
+                record("interrupted=${e.javaClass.simpleName}"); result="Interrupted or unavailable. Retry or continue."
+            } catch(e:LinkageError) { record("nativeError"); result="Engine unavailable. Continue." }
+            finally {
+                record("end elapsedMs=${now()-start} workerCpuMs=${SystemClock.currentThreadTimeMillis()-cpu} pssKiB=${Debug.getPss()} nativeBytes=${Debug.getNativeHeapAllocatedSize()}")
+                a.runOnUiThread {
+                    busy=false
+                    if(!a.isDestroyed && WakeLifecycle.awake(a)) {
+                        last=if(cancelled) "Stopped. Retry or continue." else result
+                        render()
+                        if(a.hasWindowFocus() || dialog?.window?.decorView?.hasWindowFocus()==true) WakeLifecycle.resume(a)
+                    }
+                }
+            }
+        },"friday-system-check").start()
+    }
+    private fun action(phrase:String) {
+        if(blocked() || !power.enabled || !WakeLifecycle.awake(a)) { note("Friday is busy or off"); return }
+        val t=now()
+        val cmd=NativeCommandParser.parse(phrase) ?: return note("Parser rejected the test")
+        val result=when(cmd) {
+            is NativeCommand.Timer -> {
+                val id=java.util.UUID.randomUUID().toString()
+                val timers=TimerStore(a)
+                if(!registry.snapshot().granted(FridayCapability.EXACT_ALARMS) || !registry.snapshot().granted(FridayCapability.NOTIFICATIONS)) "Allow precise alerts and notifications"
+                else if(!timers.create(id,60000L)) "Scheduling failed"
+                else if(timers.change(id,TimerChange.CANCEL,0)) "Scheduled and cancelled" else "Cancel failed · check timers"
+            }
+            is NativeCommand.Device -> {
+                val m=requireNotNull(a.getSystemService(AudioManager::class.java))
+                val stream=AudioManager.STREAM_MUSIC
+                val brightness=Settings.System.SCREEN_BRIGHTNESS
+                val old=Settings.System.getInt(a.contentResolver,brightness,-1)
+                val vol=m.getStreamVolume(stream)
+                val outcome=HardwareActions(a).request(cmd)
+                record("request=$phrase ms=${now()-t} result=$outcome")
+                when {
+                    outcome=="Setting updated" && old in 0..255 && Settings.System.getInt(a.contentResolver,brightness,-1)==
+                        (((old*100+127)/255+10).coerceIn(10,100)*255/100) -> {
+                        val restored=Settings.System.putInt(a.contentResolver,brightness,old) && Settings.System.getInt(a.contentResolver,brightness,-1)==old
+                        "$outcome · restored=$restored"
+                    }
+                    outcome.startsWith("Media volume ") && outcome.substringAfter("Media volume ").substringBefore(" ").toIntOrNull()==m.getStreamVolume(stream) -> {
+                        m.setStreamVolume(stream,vol,0)
+                        "$outcome · restored=${m.getStreamVolume(stream)==vol}"
+                    }
+                    else -> outcome
+                }
+            }
+            else -> NativeControls(a).request(cmd)
+        }
+        record("action=$phrase result=$result ms=${now()-t}")
+        note("$result · ${now()-t} ms")
+    }
+    private fun export(file:Boolean) {
+        val pm=requireNotNull(a.getSystemService(PowerManager::class.java))
+        val audio=requireNotNull(a.getSystemService(AudioManager::class.java))
+        val info=ActivityManager.MemoryInfo()
+        requireNotNull(a.getSystemService(ActivityManager::class.java)).getMemoryInfo(info)
+        val snapshot=buildString {
+            appendLine("FRIDAY_CHECK_V1 version=${a.packageManager.getPackageInfo(a.packageName,0).versionName} sdk=${Build.VERSION.SDK_INT} abi=${Build.SUPPORTED_ABIS.firstOrNull()} elapsedMs=${now()}")
+            appendLine("cores=${Runtime.getRuntime().availableProcessors()} availableMiB=${info.availMem/1048576} lowMemory=${info.lowMemory} thermal=${pm.currentThermalStatus} saver=${pm.isPowerSaveMode} exempt=${pm.isIgnoringBatteryOptimizations(a.packageName)} restricted=${a.getSystemService(ActivityManager::class.java)?.isBackgroundRestricted}")
+            appendLine("audioMode=${audio.mode} muted=${audio.isMicrophoneMute} activeRecorders=${audio.activeRecordingConfigurations.size} pssKiB=${Debug.getPss()} nativeBytes=${Debug.getNativeHeapAllocatedSize()}")
+            appendLine(registry.snapshot())
+            appendLine("power=${power.enabled} wakeWanted=${WakeLifecycle.wanted(a)} threshold=${WakeCalibrationStore(a).threshold()} profileDirect=${prefs.getBoolean("personal-wake-direct",false)} expanded=${prefs.getBoolean("expanded-wake-direct",false)} direct=${prefs.getBoolean("direct-local-timers",true)}")
+            appendLine(WakeRuntimeReport(a).readSummary())
+            appendLine(HandsFreeTrial.summary(a))
+            appendLine("0=controls 1=mic 2=KWS 3=ASR 4=prefix 5=grammar 6=actions 7=media 8=keyboard 9=lock. -1=unobserved. Times elapsed ms. Bounded history.")
+            appendLine(store.getString("log",""))
+        }
+        FridayTrace.export(a) { history ->
+            val body=snapshot+history
+            val hash=MessageDigest.getInstance("SHA-256").digest(body.toByteArray()).joinToString("") { "%02x".format(it) }
+            val report="$body\nEND sha256=$hash"
+            a.runOnUiThread {
+                if(a.isDestroyed || !WakeLifecycle.awake(a) || dialog?.isShowing!=true) return@runOnUiThread
+                try {
+                    if(file) {
+                        document=report
+                        a.startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE); type="text/plain"; putExtra(Intent.EXTRA_TITLE,"Friday-check.txt")
+                        }, 6501)
+                    } else {
+                        val clip=ClipData.newPlainText("Friday check",report)
+                        clip.description.extras=PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE,true) }
+                        requireNotNull(a.getSystemService(ClipboardManager::class.java)).setPrimaryClip(clip)
+                        note("Copied ${report.length} characters.")
+                    }
+                } catch(e:Exception) { note("Export unavailable. Try the other method.") }
+            }
+        }
+    }
+    fun save(uri:android.net.Uri?) {
+        if(uri==null || document.isEmpty()) return
+        val body=document; document=""
+        Thread {
+            val ok=runCatching { requireNotNull(a.contentResolver.openOutputStream(uri,"wt")).use { it.write(body.toByteArray()) } }.isSuccess
+            a.runOnUiThread { if(dialog?.isShowing==true) note(if(ok) "Saved Friday-check.txt" else "Save failed. Try Copy.") }
+        }.start()
+    }
+}

@@ -41,8 +41,8 @@ internal data class WakeTrialCommand(val kind: String, val value: Int) {
             is NativeCommand.Timer -> WakeTrialCommand("timer", command.seconds)
             is NativeCommand.Device -> when (command.control) {
                 DeviceControl.BRIGHTNESS -> WakeTrialCommand("brightness", command.amount)
-                DeviceControl.BRIGHTNESS_UP -> WakeTrialCommand("brightness_up", 0)
-                DeviceControl.BRIGHTNESS_DOWN -> WakeTrialCommand("brightness_down", 0)
+                DeviceControl.BRIGHTNESS_UP -> if (command.amount != 0) null else WakeTrialCommand("brightness_up", 0)
+                DeviceControl.BRIGHTNESS_DOWN -> if (command.amount != 0) null else WakeTrialCommand("brightness_down", 0)
                 else -> null
             }
             else -> null

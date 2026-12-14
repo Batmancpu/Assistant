@@ -8,7 +8,7 @@ sealed interface NativeCommand {
         override val label = "Review reminder"
     }
     data class Device(val control: DeviceControl, val amount: Int = 0) : NativeCommand {
-        override val label = if (control == DeviceControl.BRIGHTNESS) "Set brightness to $amount percent" else control.label
+        override val label = if (control == DeviceControl.BRIGHTNESS) "Set brightness to $amount percent" else if (amount > 0) "${control.label} by $amount percent" else control.label
     }
     data object Cancel : NativeCommand { override val label = "Cancel" }
     data class Calculation(val expression: String, val result: String) : NativeCommand {
@@ -46,7 +46,13 @@ internal object NativeCommandParser {
     private val launch = Regex("(?:open|launch) ([a-z0-9]+(?: [a-z0-9]+){0,4})")
     private val reminder = Regex("remind me (today|tomorrow) at ([a-z0-9-]+)(?:[: ]([a-z0-9-]+))? (am|pm) to ([a-z0-9][a-z0-9 .'-]{0,79})")
     private val brightness = Regex("set brightness to ([a-z0-9 -]+) percent")
+    private val relative = Regex("(increase|raise|decrease|lower|reduce|turn up|turn down) (?:the )?(?:media )?(volume|brightness)(?: by ([a-z0-9 -]+?)(?: percent| per cent| ?%))?")
+    private val polite = Regex("^(?:(?:can|could|would) you )?(?:please )?")
     private val devices = mapOf(
+        "pause" to DeviceControl.MEDIA_PAUSE, "play" to DeviceControl.MEDIA_PLAY,
+        "resume" to DeviceControl.MEDIA_PLAY, "pause the movie" to DeviceControl.MEDIA_PAUSE,
+        "play the movie" to DeviceControl.MEDIA_PLAY, "pause the music" to DeviceControl.MEDIA_PAUSE,
+        "turn on the flashlight" to DeviceControl.TORCH_ON, "turn off the flashlight" to DeviceControl.TORCH_OFF,
         "volume up" to DeviceControl.VOLUME_UP, "volume down" to DeviceControl.VOLUME_DOWN,
         "increase brightness" to DeviceControl.BRIGHTNESS_UP, "increase the brightness" to DeviceControl.BRIGHTNESS_UP,
         "raise brightness" to DeviceControl.BRIGHTNESS_UP, "raise the brightness" to DeviceControl.BRIGHTNESS_UP,
@@ -68,6 +74,16 @@ internal object NativeCommandParser {
     fun parse(raw: String): NativeCommand? {
         if (raw.length > 120) return null
         val text = raw.lowercase(Locale.ROOT).trim().trimEnd('.', '!', '?').replace(Regex("\\s+"), " ")
+            .replaceFirst(polite, "").removeSuffix(" please").replaceFirst(Regex("^take me to "), "open ")
+        relative.matchEntire(text)?.let {
+            val (verb, target, quantity) = it.destructured
+            val amount = if (quantity.isEmpty()) 0 else number(quantity)?.takeIf { n -> n in 1..100 } ?: return null
+            val up = verb in setOf("increase", "raise", "turn up")
+            val control = if (target == "volume") {
+                if (up) DeviceControl.VOLUME_UP else DeviceControl.VOLUME_DOWN
+            } else if (up) DeviceControl.BRIGHTNESS_UP else DeviceControl.BRIGHTNESS_DOWN
+            return NativeCommand.Device(control, amount)
+        }
         reminder.matchEntire(text)?.let {
             val hour = number(it.groupValues[2]) ?: return null
             val spokenMinute = it.groupValues[3]

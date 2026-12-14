@@ -15,6 +15,9 @@ internal data class WakeBackgroundTask(val kind: String, val value: Int, val arg
         }
         if (argument.length > 80) return null
         return when (kind) {
+            "relative" -> DeviceControl.entries.firstOrNull { it.name == argument && it in setOf(
+                DeviceControl.VOLUME_UP, DeviceControl.VOLUME_DOWN, DeviceControl.BRIGHTNESS_UP, DeviceControl.BRIGHTNESS_DOWN
+            ) && value in 1..100 }?.let { NativeCommand.Device(it, value) }
             "device" -> DeviceControl.entries.firstOrNull { it.name == argument && it !in setOf(
                 DeviceControl.BRIGHTNESS, DeviceControl.BRIGHTNESS_UP, DeviceControl.BRIGHTNESS_DOWN
             ) }?.takeIf { value == 0 }?.let { NativeCommand.Device(it) }
@@ -53,7 +56,7 @@ internal data class WakeBackgroundTask(val kind: String, val value: Int, val arg
         fun from(command: NativeCommand): WakeBackgroundTask? {
             WakeTrialCommand.from(command)?.let { return WakeBackgroundTask(it.kind, it.value) }
             return when (command) {
-                is NativeCommand.Device -> WakeBackgroundTask("device", command.amount, command.control.name)
+                is NativeCommand.Device -> WakeBackgroundTask(if (command.amount == 0) "device" else "relative", command.amount, command.control.name)
                 is NativeCommand.TimerEdit -> WakeBackgroundTask("timer_edit", command.seconds, command.action.name)
                 is NativeCommand.Launch -> WakeBackgroundTask("launch", 0, command.app)
                 is NativeCommand.OpenSettings -> WakeBackgroundTask("settings", 0, command.destination.name)

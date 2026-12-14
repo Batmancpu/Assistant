@@ -70,6 +70,11 @@ internal class SemanticEndpointer {
                     partial.startsWith("remind me") || partial.startsWith("calculate") || partial.endsWith(" actually")) return false
                 600
             }
+            is NativeCommand.Device -> {
+                val device = candidate as NativeCommand.Device
+                if (device.amount == 0 && device.control in setOf(DeviceControl.VOLUME_UP, DeviceControl.VOLUME_DOWN,
+                        DeviceControl.BRIGHTNESS_UP, DeviceControl.BRIGHTNESS_DOWN)) 850 else 240
+            }
             else -> 240
         }
         return quietMillis >= minimum

@@ -96,6 +96,7 @@ class BackgroundWakeService : Service() {
                     if (grant == null) { resultCode = KeyboardMicGate.BUSY; return }
                     requestYield(19L, deferStop = true)
                     if (grant.wakeRelease == null) {
+                        FridayTrace.event(this@BackgroundWakeService, TraceSource.WAKE, TraceEvent.KEYBOARD_RELEASE, 1L, SystemClock.elapsedRealtime()-now)
                         resultCode = KeyboardMicGate.ACK
                         return
                     }
@@ -104,6 +105,7 @@ class BackgroundWakeService : Service() {
                         try {
                             val released = grant.wakeRelease.await(1_500L, TimeUnit.MILLISECONDS)
                             val owned = keyboardMic.owns(uid, token, SystemClock.elapsedRealtime())
+                            FridayTrace.event(this@BackgroundWakeService, TraceSource.WAKE, TraceEvent.KEYBOARD_RELEASE, (released && owned).bit(), SystemClock.elapsedRealtime()-now)
                             reply.resultCode = if (released && owned) KeyboardMicGate.ACK else KeyboardMicGate.BUSY
                             if (!released || !owned) keyboardMic.end(uid, token)
                         } catch (_: InterruptedException) {

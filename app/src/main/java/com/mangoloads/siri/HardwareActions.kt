@@ -31,14 +31,14 @@ internal class HardwareActions(private val activity: Context) {
         when (command.control) {
             DeviceControl.MEDIA_PLAY, DeviceControl.MEDIA_PAUSE, DeviceControl.MEDIA_NEXT,
             DeviceControl.MEDIA_PREVIOUS -> media(command.control)
-            DeviceControl.VOLUME_UP, DeviceControl.VOLUME_DOWN -> volume(command.control)
+            DeviceControl.VOLUME_UP, DeviceControl.VOLUME_DOWN -> volume(command.control, command.amount)
             DeviceControl.LOUDER, DeviceControl.QUIETER -> {
                 if (SystemClock.elapsedRealtime() >= volumeContextUntil) "No recent Friday volume change"
                 else volume(if (command.control == DeviceControl.LOUDER) DeviceControl.VOLUME_UP else DeviceControl.VOLUME_DOWN)
             }
             DeviceControl.BRIGHTNESS -> brightness(command.amount)
-            DeviceControl.BRIGHTNESS_UP -> relativeBrightness(10)
-            DeviceControl.BRIGHTNESS_DOWN -> relativeBrightness(-10)
+            DeviceControl.BRIGHTNESS_UP -> relativeBrightness(command.amount.takeIf { it > 0 } ?: 10)
+            DeviceControl.BRIGHTNESS_DOWN -> relativeBrightness(-(command.amount.takeIf { it > 0 } ?: 10))
             DeviceControl.TORCH_ON, DeviceControl.TORCH_OFF -> torch(command.control == DeviceControl.TORCH_ON)
             DeviceControl.ROTATION_ON, DeviceControl.ROTATION_OFF -> setting(
                 Settings.System.ACCELEROMETER_ROTATION, if (command.control == DeviceControl.ROTATION_ON) 1 else 0)
@@ -52,7 +52,7 @@ internal class HardwareActions(private val activity: Context) {
 
     private fun audio() = activity.getSystemService(AudioManager::class.java) ?: error("No audio manager")
 
-    private fun volume(control: DeviceControl): String {
+    private fun volume(control: DeviceControl, percent: Int = 0): String {
         val audio = audio()
         if (audio.isVolumeFixed || audio.mode != AudioManager.MODE_NORMAL) return "Media volume unavailable"
         val stream = AudioManager.STREAM_MUSIC
@@ -60,12 +60,13 @@ internal class HardwareActions(private val activity: Context) {
         val minimum = audio.getStreamMinVolume(stream)
         val maximum = audio.getStreamMaxVolume(stream)
         val safeUpper = maxOf(minimum, maximum * 7 / 10)
+        val step = maxOf(1, ((maximum - minimum) * percent + 50) / 100)
         val next = if (control == DeviceControl.VOLUME_UP) {
             if (current >= safeUpper) return "Media volume is already at Friday's limit"
-            current + 1
+            minOf(safeUpper, current + step)
         } else {
             if (current <= minimum) return "Media volume is already at minimum"
-            current - 1
+            maxOf(minimum, current - step)
         }
         audio.setStreamVolume(stream, next, 0)
         if (audio.getStreamVolume(stream) != next) return "Media volume request unverified"

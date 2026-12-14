@@ -128,6 +128,8 @@ open class MainActivity : Activity() {
     private lateinit var about: LinearLayout
     private var visible = false // Main thread only.
     private var workerActive = false
+    private val checkPanel by lazy { SystemCheck(this,permissions,::openCapability,
+        { importing || workerActive || acousticCalibration.active() || !canUseFriday() }, { startBackgroundTrial() }, { start() }) }
     private var token: SessionToken? = null
     private var report = "No benchmark completed"
     private fun permitted() = permissions.runtime(Manifest.permission.RECORD_AUDIO) == AccessState.GRANTED
@@ -668,6 +670,11 @@ open class MainActivity : Activity() {
         setupPanel.addView(setupDetail)
         setupPrimary = Button(this); styleAction(setupPrimary, true); setupPanel.addView(setupPrimary)
         setupSkip = Button(this); styleAction(setupSkip); setupPanel.addView(setupSkip)
+        if (javaClass == MainActivity::class.java) layout.addView(Button(this).apply {
+            text = "Run Friday system check"
+            styleAction(this, true)
+            setOnClickListener { checkPanel.show() }
+        })
         layout.addView(setupPanel)
         homePanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val hero = TextView(this).apply {
@@ -976,6 +983,7 @@ open class MainActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         val expected = requestedPermissionCode == requestCode && requestedPermissions.isNotEmpty() &&
             permissions.toSet() == requestedPermissions
+        checkPanel.refresh()
         permissionInFlight = false
         requestedPermissionCode = null
         requestedPermissions = emptySet()
@@ -1025,6 +1033,7 @@ open class MainActivity : Activity() {
     @Deprecated("Platform Activity callback")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if(requestCode==6501) { if(resultCode==RESULT_OK) checkPanel.save(data?.data); return }
         if (requestCode == PracticeTransfer.EXPORT || requestCode == PracticeTransfer.IMPORT) {
             practiceTransfer.selected(requestCode, resultCode, data?.data)
             return
@@ -1099,7 +1108,7 @@ open class MainActivity : Activity() {
     /** Verification is off the UI thread, cancellable on screen-off, and precedes a ready claim.
      * A thin APK never downloads missing weights: it exposes the compatible recovery picker. */
     private fun provisionBundledModels() {
-        if (!canUseFriday() || !power.enabled || importing || workerActive || acousticCalibration.active()) return
+        if (!canUseFriday() || !power.enabled || importing || workerActive || checkPanel.busy || acousticCalibration.active()) return
         if (asrVerified != null && wakeVerified != null &&
             (!bootstrapAvailable || asrVerified == true && wakeVerified == true)) return
         FridayTrace.event(this, TraceSource.SETUP, TraceEvent.MODEL_INSTALL, 0L, 0L)
@@ -1252,6 +1261,7 @@ open class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        checkPanel.close()
         FridayTrace.event(this, TraceSource.APP, TraceEvent.DESTROY)
         unregisterReceiver(screenOffReceiver)
         feedback.close()
@@ -1266,6 +1276,7 @@ open class MainActivity : Activity() {
         FridayTrace.event(this, TraceSource.APP, TraceEvent.RESUME)
         FridayTrace.event(this, TraceSource.SETUP, TraceEvent.SETUP, setupStep.toLong(), assistantSelected().bit(), permitted().bit(), (readyAsr() != null && readyWake() != null).bit())
         visible = true
+        checkPanel.refresh()
         feedback.prepare()
         if (javaClass == MainActivity::class.java) provisionBundledModels()
         timers.resume()
@@ -1327,6 +1338,7 @@ open class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        checkPanel.interrupt()
         FridayTrace.event(this, TraceSource.APP, TraceEvent.PAUSE)
         practiceTransfer.pause()
         acousticCalibration.cancel()
@@ -1361,7 +1373,7 @@ open class MainActivity : Activity() {
         }
         if (!power.enabled) { FridayTrace.event(this, TraceSource.NATIVE, TraceEvent.STOP_REASON, 21L); status.text = "Friday is off. Enable it manually."; return }
         if (thermallyLimited) { FridayTrace.event(this, TraceSource.NATIVE, TraceEvent.STOP_REASON, 22L); status.text = "Friday paused while the device cools"; return }
-        if (setupStep < 9 || readyAsr() == null || importing || !permitted()) {
+        if (readyAsr() == null || importing || !permitted()) {
             FridayTrace.event(this, TraceSource.NATIVE, TraceEvent.STOP_REASON, 23L)
             status.text = "Complete Friday's setup to use the system assistant"
             renderSetup()

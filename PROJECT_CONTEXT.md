@@ -1,5 +1,8 @@
 # Assistant — canonical live project handover
 
+## Owner-requested 0.0.39 full installer and independent diagnostics
+Full bundle exception. Revert BOOTSTRAP_MODELS for subsequent compatible thin updates. See docs/RELEASE_NOTES.md. Physical timing, ColorOS, mic contention and recognition pending. No audio or transcript exports. Keep the v0.0.35 compatibility reference.
+
 Last verified: 2026-12-06 (v0.0.38 signed awake-only repair release; v0.0.35 remains the full installer). This file is the durable operational memory, not a substitute for checking live source. Read AGENTS.md, this entire file, docs/ENGINEERING.md and docs/MODELS.md first. Owner's newer explicit instructions supersede old proposals; source, exact-SHA CI, APK evidence and physical results supersede historical claims. Do not expose private owner information, raw conversation, audio, transcripts, passwords or signing credentials in this public repository.
 
 ## Integrity, alert and wake lifecycle follow-up — v0.0.38 VERIFIED

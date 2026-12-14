@@ -12,7 +12,7 @@ import java.util.concurrent.atomic.AtomicLong
 /** No caller-supplied strings, identities, speech, paths, or exceptions enter this journal. */
 internal enum class TraceSource { APP, SETUP, MANUAL, NATIVE, WAKE, TRAINING, ACTION, POWER }
 internal enum class TraceEvent(val fields: String) {
-    OPEN(""), RESUME(""), PAUSE(""), DESTROY(""), SCREEN_OFF(""),
+    KEYBOARD_RELEASE("ack,ms"), OPEN(""), RESUME(""), PAUSE(""), DESTROY(""), SCREEN_OFF(""),
     SETUP("step,assistantActive,micGranted,modelsReady"), ROLE_ROUTE("route"), ROLE_RETURN("roleHeld,active"),
     PERMISSION_REQUEST("requestCode,count"), PERMISSION_RETURN("requestCode,matched,granted"),
     START(""), START_BLOCKED("visible,enabled,thermalLimited,busy,micGranted"),

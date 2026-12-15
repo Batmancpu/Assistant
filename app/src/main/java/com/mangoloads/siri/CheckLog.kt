@@ -58,10 +58,11 @@ internal object CheckReportFormat {
     const val MAX_BYTES = CheckLogFormat.MAX_BYTES + 8_000
 
     fun create(body: String): String {
-        val bytes=body.toByteArray(Charsets.UTF_8)
+        val normalized=if(body.endsWith('\n')) body else "$body\n"
+        val bytes=normalized.toByteArray(Charsets.UTF_8)
         require(bytes.size<=MAX_BYTES)
         val digest=MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-        return "$body\nreportBytes=${bytes.size}\nsha256=$digest"
+        return "${normalized}reportBytes=${bytes.size}\nsha256=$digest"
     }
 
     fun verifies(report: String): Boolean {

@@ -83,7 +83,9 @@ jobs:
       - name: Check package, permissions, components, native libraries and notices
         run: bash scripts/check-release-apk.sh app/build/outputs/apk/release/app-release-unsigned.apk
       - name: Sign release with permanent certificate
-        if: github.ref == 'refs/heads/main'
+        # A main-branch checkpoint must never reach signing. Keep candidate
+        # validation in the read-only job until the final release is ready.
+        if: github.ref == 'refs/heads/main' && steps.release_policy.outputs.ready == 'true'
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -122,7 +124,7 @@ jobs:
           cp docs/RELEASE_NOTES.md "$out/RELEASE-NOTES.md"
           printf '\nSource commit %s. Actions run %s. ARM64 Android 15.\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" >> "$out/RELEASE-NOTES.md"
       - name: Stage verified public release files
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && steps.release_policy.outputs.ready == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: verified-release

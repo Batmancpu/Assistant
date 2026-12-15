@@ -1,7 +1,5 @@
 package com.mangoloads.siri
 
-import java.util.Locale
-
 /** Accepts only acoustic-final, stable candidates. Partial preparation cannot dispatch. */
 internal class SemanticEndpointer {
     private var quietMillis = 0
@@ -32,21 +30,21 @@ internal class SemanticEndpointer {
         nativeEndpoint && stableMillis >= 100 && quietMillis >= minimumMillis
 
     fun prepare(text: String, intervalMillis: Int) {
-        val normalized = text.trim().lowercase(Locale.ROOT)
+        val normalized = NativeCommandParser.normalize(text)
         if (normalized == partial) {
             stableMillis = (stableMillis + intervalMillis).coerceAtMost(3000)
             return
         }
         partial = normalized
         stableMillis = 0
-        candidate = NativeCommandParser.parse(normalized)
+        candidate = NativeCommandParser.parseNormalized(normalized)
     }
 
     /** Strict final equality is required for the limited hands-free trial. */
     fun stableFinal(text: String, nativeEndpoint: Boolean): NativeCommand? {
-        val normalized = text.trim().lowercase(Locale.ROOT)
+        val normalized = NativeCommandParser.normalize(text)
         if (normalized != partial || !mayFinish(nativeEndpoint)) return null
-        return candidate?.takeIf { it == NativeCommandParser.parse(normalized) }
+        return candidate?.takeIf { it == NativeCommandParser.parseNormalized(normalized) }
     }
 
     /** Diagnostic decision only: no transcript or command payload. */

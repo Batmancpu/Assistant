@@ -1911,6 +1911,8 @@ open class MainActivity : Activity() {
                                         getSharedPreferences("friday-controls", MODE_PRIVATE).getBoolean("direct-local-timers", true) &&
                                         endpointNs > 0L && SystemClock.elapsedRealtimeNanos() - endpointNs in 0L..3_000_000_000L &&
                                         canUseFriday() && power.enabled && permitted() && !thermallyLimited &&
+                                        WakeDispatchPolicy.automaticAuthorityAllowed(
+                                            getSystemService(android.media.AudioManager::class.java)?.isMusicActive ?: true) &&
                                         gate.consumeDirect(result)) {
                                         FridayTrace.event(this@MainActivity, source, TraceEvent.ACTION_AUTH, 1L)
                                         val executed = DirectLocalActions.execute(this@MainActivity, direct)

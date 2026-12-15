@@ -95,8 +95,9 @@ class AudioGate {
     }
     @Synchronized fun finish(token: SessionToken, raw: String, stableFinal: NativeCommand? = null): RecognitionPreview? {
         if (!current(token) || state != AudioState.FINALIZING) return null
-        val instruction = NativeCommandParser.parse(raw)
-        val command = CommandPreview.classify(raw)?.let { PreviewCommand.valueOf(it) }
+        val normalized = NativeCommandParser.normalize(raw)
+        val instruction = NativeCommandParser.parseNormalized(normalized)
+        val command = CommandPreview.classifyNormalized(normalized)?.let { PreviewCommand.valueOf(it) }
             ?: instruction?.let { PreviewCommand.NATIVE_HANDOFF }
         state = AudioState.WAITING
         reason = StopReason.NONE

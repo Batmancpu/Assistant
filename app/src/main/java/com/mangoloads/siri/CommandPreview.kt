@@ -1,11 +1,10 @@
 package com.mangoloads.siri
 
-import java.util.Locale
-
 /** Pure, fail-closed preview. No Android side effects. */
 object CommandPreview {
-    fun classify(raw: String): String? {
-        val text = raw.lowercase(Locale.ROOT).trim().trimEnd('.', '!', '?').replace(Regex("\\s+"), " ")
+    fun classify(raw: String): String? = classifyNormalized(NativeCommandParser.normalize(raw))
+
+    internal fun classifyNormalized(text: String): String? {
         return when (text) {
             "whatsapp", "open whatsapp", "launch whatsapp" -> "OPEN_WHATSAPP"
             "files", "open files", "launch files" -> "OPEN_FILES"

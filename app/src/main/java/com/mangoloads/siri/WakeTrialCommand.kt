@@ -57,6 +57,9 @@ internal data class WakeTrialCommand(val kind: String, val value: Int) {
 internal enum class WakeCommandOrigin { NATIVE_VERIFIED, PERSONAL, REVIEW_ONLY }
 
 internal object WakeDispatchPolicy {
+    /** Media output may contain a film or another voice, so it cannot auto-authorize a command. */
+    fun automaticAuthorityAllowed(mediaActive: Boolean): Boolean = !mediaActive
+
     fun automatic(origin: WakeCommandOrigin, directEnabled: Boolean, personalEnabled: Boolean): Boolean =
         directEnabled && when (origin) {
             WakeCommandOrigin.NATIVE_VERIFIED -> true

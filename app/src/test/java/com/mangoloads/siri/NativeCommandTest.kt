@@ -13,6 +13,20 @@ class NativeCommandTest {
         assertEquals(NativeCommand.Alarm(0, 0), NativeCommandParser.parse("set an alarm for twelve am"))
     }
 
+    @Test fun normalizedTextFeedsTypedParserAndPreviewWithoutChangingMeaning() {
+        val normalized = NativeCommandParser.normalize("  Could you please set a timer for five minutes?!  ")
+        assertEquals("set a timer for five minutes", normalized)
+        assertEquals(NativeCommand.Timer(300), NativeCommandParser.parseNormalized(normalized))
+        assertEquals(NativeCommandParser.parse("Open   Files."), NativeCommandParser.parseNormalized(
+            NativeCommandParser.normalize("Open   Files.")))
+        assertEquals("OPEN_FILES", CommandPreview.classifyNormalized(NativeCommandParser.normalize("Open   Files.")))
+    }
+
+    @Test fun mediaPlaybackCannotProvideAutomaticCommandAuthority() {
+        assertTrue(WakeDispatchPolicy.automaticAuthorityAllowed(false))
+        assertFalse(WakeDispatchPolicy.automaticAuthorityAllowed(true))
+    }
+
     @Test fun rejectsAmbiguousUnsafeCompoundAndOutOfRangeInput() {
         listOf("set a timer for five", "set a timer for two hours", "set a timer for 0 minutes",
             "set an alarm for seven", "set an alarm for 7:60 pm", "set an alarm for 13 am",

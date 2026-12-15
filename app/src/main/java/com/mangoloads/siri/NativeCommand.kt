@@ -71,10 +71,17 @@ internal object NativeCommandParser {
     private val compoundWords = setOf("and", "then", "or", "not", "don't", "send", "call",
         "delete", "pay", "post", "share", "transfer", "confirm", "message")
 
-    fun parse(raw: String): NativeCommand? {
-        if (raw.length > 120) return null
-        val text = raw.lowercase(Locale.ROOT).trim().trimEnd('.', '!', '?').replace(Regex("\\s+"), " ")
+    fun normalize(raw: String): String {
+        if (raw.length > 120) return ""
+        return raw.lowercase(Locale.ROOT).trim().trimEnd('.', '!', '?').replace(Regex("\\s+"), " ")
             .replaceFirst(polite, "").removeSuffix(" please").replaceFirst(Regex("^take me to "), "open ")
+    }
+
+    fun parse(raw: String): NativeCommand? = parseNormalized(normalize(raw))
+
+    /** Parse the already canonical text used for stability comparison and preview classification. */
+    fun parseNormalized(text: String): NativeCommand? {
+        if (text.length > 120 || text.isBlank()) return null
         relative.matchEntire(text)?.let {
             val (verb, target, quantity) = it.destructured
             val amount = if (quantity.isEmpty()) 0 else number(quantity)?.takeIf { n -> n in 1..100 } ?: return null

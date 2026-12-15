@@ -10,6 +10,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.content.pm.PackageManager
 import android.os.PowerManager
 import android.os.SystemClock
@@ -189,8 +190,10 @@ class WakeActionReceiver : BroadcastReceiver() {
             HandsFreeTrial.report(context, HandsFreeTrial.Outcome.CANCELLED)
             return
         }
-        val automatic = command.automatic(origin, prefs.getBoolean("direct-local-timers", true),
-            prefs.getBoolean("personal-wake-direct", false), prefs.getBoolean("expanded-wake-direct", false))
+        val mediaActive = context.getSystemService(AudioManager::class.java)?.isMusicActive ?: true
+        val automatic = WakeDispatchPolicy.automaticAuthorityAllowed(mediaActive) && command.automatic(origin,
+            prefs.getBoolean("direct-local-timers", true), prefs.getBoolean("personal-wake-direct", false),
+            prefs.getBoolean("expanded-wake-direct", false))
         val result = if (automatic) WakeBackgroundExecutor.execute(context, command)
             else if (WakeCommandReview.offer(context, command, session)) DirectLocalActions.Result(HandsFreeTrial.Outcome.REVIEW_REQUIRED)
             else DirectLocalActions.Result(HandsFreeTrial.Outcome.REVIEW_UNAVAILABLE)

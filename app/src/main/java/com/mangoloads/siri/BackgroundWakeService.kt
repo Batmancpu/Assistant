@@ -258,7 +258,7 @@ class BackgroundWakeService : Service() {
                     if (stop.get() || yielded.get() || keyboardMic.remaining(SystemClock.elapsedRealtime()) > 0) {
                         requestYield(19L, deferStop = true)
                     } else {
-                        val lease = MicrophoneLease.acquire(this)
+                        val lease = MicrophoneLease.acquire(this, CapturePath.BACKGROUND_WAKE)
                         FridayTrace.event(this, TraceSource.WAKE, TraceEvent.LEASE, (lease != null).bit())
                         if (lease == null) {
                             end("Microphone already in use by Friday", WakeTrialState.BUSY)

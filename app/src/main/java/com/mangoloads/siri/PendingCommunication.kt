@@ -28,7 +28,7 @@ internal class PendingCommunication(
 internal class CommunicationConfirmation {
     private var pending: PendingCommunication? = null
 
-    fun prepare(recipient: SelectedRecipient, channel: CommunicationChannel, draft: String, now: Long): PendingCommunication? {
+    @Synchronized fun prepare(recipient: SelectedRecipient, channel: CommunicationChannel, draft: String, now: Long): PendingCommunication? {
         cancel()
         if (channel.draftRequired && (draft.isBlank() || draft.length > 500)) return null
         if (!channel.draftRequired && draft.isNotEmpty()) return null
@@ -37,11 +37,14 @@ internal class CommunicationConfirmation {
         return PendingCommunication(recipient, channel, draft, now + 45_000).also { pending = it }
     }
 
-    fun consume(candidate: PendingCommunication, now: Long, unlocked: Boolean): PendingCommunication? {
+    @Synchronized fun consume(candidate: PendingCommunication, now: Long, unlocked: Boolean): PendingCommunication? {
         if (candidate !== pending) return null
         cancel()
         return candidate.takeIf { unlocked && now < it.expiresAt }
     }
 
-    fun cancel() { pending = null }
+    @Synchronized fun isCurrent(candidate: PendingCommunication, now: Long): Boolean =
+        candidate === pending && now < candidate.expiresAt
+
+    @Synchronized fun cancel() { pending = null }
 }

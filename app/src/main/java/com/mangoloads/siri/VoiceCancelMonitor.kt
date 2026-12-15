@@ -17,12 +17,30 @@ internal object VoiceCancellation {
         .replace(Regex("\\s+"), " ") in setOf("cancel", "cancel that", "never mind", "stop", "hey friday cancel")
 }
 
+internal object VoiceCancelEligibility {
+    fun allowed(visible: Boolean, unlocked: Boolean, enabled: Boolean, micGranted: Boolean,
+                normalAudio: Boolean, currentReview: Boolean, notStopped: Boolean) =
+        visible && unlocked && enabled && micGranted && normalAudio && currentReview && notStopped
+}
+
 /** A short foreground recognizer that can only invalidate the currently displayed review. */
-internal class VoiceCancelMonitor(private val activity: Activity, private val model: () -> File?) {
+internal class VoiceCancelMonitor(private val activity: Activity, private val model: () -> File?,
+    private val currentReview: () -> Boolean) {
     private val stopped = AtomicBoolean(false)
     private val matched = AtomicBoolean(false)
     private val recorder = AtomicReference<AudioRecord?>()
     val cancelledBySpeech get() = matched.get()
+
+    private fun eligible(audio: AudioManager) = VoiceCancelEligibility.allowed(
+        visible = activity.window.decorView.isShown && !activity.isFinishing && !activity.isDestroyed,
+        unlocked = WakeLifecycle.awake(activity),
+        enabled = FridayPower(activity).enabled,
+        micGranted = activity.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED,
+        normalAudio = audio.mode == AudioManager.MODE_NORMAL,
+        currentReview = currentReview(),
+        notStopped = !stopped.get()
+    )
 
     fun start(active: (Boolean) -> Unit, cancel: () -> Unit) {
         Thread({
@@ -48,9 +66,9 @@ internal class VoiceCancelMonitor(private val activity: Activity, private val mo
 
     private fun listen(onReady: () -> Unit, onMatch: () -> Unit) {
         val audio = activity.getSystemService(AudioManager::class.java) ?: return
-        if (audio.mode != AudioManager.MODE_NORMAL || stopped.get()) return
+        if (!eligible(audio)) return
         val files = model() ?: return
-        val lease = MicrophoneLease.acquire(activity) ?: return
+        val lease = MicrophoneLease.acquire(activity, CapturePath.REVIEW_CANCEL) ?: return
         lease.use {
             StreamingSpeech(files).use { engine ->
                 val minimum = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
@@ -68,7 +86,7 @@ internal class VoiceCancelMonitor(private val activity: Activity, private val mo
                     val deadline = SystemClock.elapsedRealtime() + 8_000
                     var offset = 0
                     var quiet = 0
-                    while (!stopped.get() && SystemClock.elapsedRealtime() < deadline && audio.mode == AudioManager.MODE_NORMAL) {
+                    while (SystemClock.elapsedRealtime() < deadline && eligible(audio)) {
                         if (mic.activeRecordingConfiguration?.isClientSilenced == true) break
                         val count = mic.read(shorts, offset, shorts.size - offset, AudioRecord.READ_BLOCKING)
                         if (count <= 0) break
@@ -81,7 +99,7 @@ internal class VoiceCancelMonitor(private val activity: Activity, private val mo
                         if (quiet >= 180 && engine.endpoint()) {
                             val words = engine.text()
                             if (words.isNotBlank()) {
-                                if (VoiceCancellation.matches(words)) onMatch()
+                                if (VoiceCancellation.matches(words) && eligible(audio)) onMatch()
                                 break
                             }
                         }

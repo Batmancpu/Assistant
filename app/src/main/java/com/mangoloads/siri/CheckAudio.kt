@@ -19,7 +19,7 @@ internal class CheckAudio(private val c: Context, private val live: () -> Boolea
         var lease: MicrophoneLease? = null
         while (lease == null && now()-start < 2400) {
             guard()
-            lease = MicrophoneLease.acquire(c)
+            lease = MicrophoneLease.acquire(c, CapturePath.GUIDED_CHECK)
             if (lease == null) Thread.sleep(40)
         }
         if (lease == null) { log("lease busy"); return }

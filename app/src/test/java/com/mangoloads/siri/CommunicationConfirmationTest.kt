@@ -4,6 +4,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CommunicationConfirmationTest {
+    @Test fun currentReviewIsBoundToExactUnexpiredReceipt() {
+        val gate = CommunicationConfirmation()
+        val recipient = SelectedRecipient("Alex", "+15551234567")
+        val pending = gate.prepare(recipient, CommunicationChannel.DIAL, "", 100)!!
+        assertTrue(gate.isCurrent(pending, 101))
+        assertFalse(gate.isCurrent(pending, pending.expiresAt))
+        gate.cancel()
+        assertFalse(gate.isCurrent(pending, 102))
+        val replacement = gate.prepare(recipient, CommunicationChannel.DIAL, "", 103)!!
+        assertFalse(gate.isCurrent(pending, 104))
+        assertTrue(gate.isCurrent(replacement, 104))
+    }
+
     private val recipient = SelectedRecipient.fromContact("Test Contact", "+1 (202) 555-0100")!!
 
     @Test fun onlyCurrentUnlockedUnexpiredIdentityCanBeConsumedOnce() {

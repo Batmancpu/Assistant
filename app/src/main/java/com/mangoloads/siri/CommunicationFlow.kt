@@ -140,7 +140,10 @@ internal class CommunicationFlow(
             .getBoolean("voice-cancel", false)
         if (voiceEnabled && activity.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
             android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            val monitor = VoiceCancelMonitor(activity, cancelModel)
+            val monitor = VoiceCancelMonitor(activity, cancelModel) {
+                dialog === review && review.isShowing && allowed() &&
+                    confirmation.isCurrent(pending, SystemClock.elapsedRealtime())
+            }
             voiceMonitor = monitor
             monitor.start({ active ->
                 if (dialog === review && review.isShowing) {

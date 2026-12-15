@@ -169,11 +169,12 @@ internal class AcousticCalibrationPanel(
         val asr = locateAsr() ?: return "Speech model unavailable"
         val audio = activity.getSystemService(AudioManager::class.java) ?: return "Audio manager unavailable"
         if (audio.mode != AudioManager.MODE_NORMAL) return "Microphone busy"
-        var lease = MicrophoneLease.acquire(activity)
+        val capturePath = if (liveCheck) CapturePath.GUIDED_CHECK else CapturePath.PRACTICE
+        var lease = MicrophoneLease.acquire(activity, capturePath)
         val waitUntil = SystemClock.elapsedRealtime() + 2500L
         while (lease == null && !work.cancelled.get() && SystemClock.elapsedRealtime() < waitUntil) {
             Thread.sleep(50)
-            lease = MicrophoneLease.acquire(activity)
+            lease = MicrophoneLease.acquire(activity, capturePath)
         }
         FridayTrace.event(activity, TraceSource.TRAINING, TraceEvent.LEASE, (lease != null).bit())
         if (lease == null) return "Microphone busy. Stop other recording and try again."

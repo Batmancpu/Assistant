@@ -47,7 +47,7 @@ internal object WakeLifecycle {
         if (running(c)) return true
         if (now - lastStart < 2000L) return false
         // Do not restart while an explicit foreground capture owns the lease.
-        val probe = try { MicrophoneLease.acquire(c) } catch (_: Exception) { null } ?: return false
+        val probe = try { MicrophoneLease.acquire(c, CapturePath.LIFECYCLE_PROBE) } catch (_: Exception) { null } ?: return false
         probe.close()
         val session = HandsFreeTrial.begin(c) ?: return false
         return try {

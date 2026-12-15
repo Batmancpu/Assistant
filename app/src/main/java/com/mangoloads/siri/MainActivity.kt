@@ -219,7 +219,7 @@ open class MainActivity : Activity() {
                     .setPositiveButton("Remove models") { _, _ ->
                         if (canUseFriday() && !workerActive && !importing) {
                             hideConfirmation()
-                            val lease = try { MicrophoneLease.acquire(this@MainActivity) } catch (_: Exception) { null }
+                            val lease = try { MicrophoneLease.acquire(this@MainActivity, CapturePath.MODEL_IMPORT) } catch (_: Exception) { null }
                             if (lease == null) {
                                 status.text = "Turn Friday off and wait for the microphone to release"
                                 return@setPositiveButton
@@ -1258,7 +1258,7 @@ open class MainActivity : Activity() {
     private fun modelImportLease(keepGoing: () -> Boolean): MicrophoneLease? {
         val deadline = SystemClock.elapsedRealtime() + 3000L
         while (keepGoing()) {
-            val lease = MicrophoneLease.acquire(this)
+            val lease = MicrophoneLease.acquire(this, CapturePath.MODEL_IMPORT)
             if (lease != null) return lease
             if (SystemClock.elapsedRealtime() >= deadline) break
             Thread.sleep(50)
@@ -1533,7 +1533,7 @@ open class MainActivity : Activity() {
                         outcome = "Microphone unavailable"
                         return@Thread
                     }
-                    microphoneLease = MicrophoneLease.acquire(this)
+                    microphoneLease = MicrophoneLease.acquire(this, CapturePath.MANUAL_COMMAND)
                     if (microphoneLease != null || SystemClock.elapsedRealtime() >= leaseDeadline) break
                     Thread.sleep(50)
                 } while (true)

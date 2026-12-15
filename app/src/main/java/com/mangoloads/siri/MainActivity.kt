@@ -26,6 +26,9 @@ import android.os.Looper
 import android.os.SystemClock
 import android.widget.*
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 /** Local assistant surface. Setup and permission navigation remain separate from recognition authority. */
 open class MainActivity : Activity() {
@@ -1552,6 +1555,15 @@ open class MainActivity : Activity() {
             var preview: RecognitionPreview? = null
             val cpuStart = SystemClock.currentThreadTimeMillis()
             var pss = 0L
+            val frameQueue = CaptureFrameQueue(40)
+            val captureStop = AtomicBoolean(false)
+            val captureDone = AtomicBoolean(false)
+            val captureDeadline = AtomicLong(0L)
+            val captureFailure = AtomicReference<String?>(null)
+            val queueOverflow = AtomicBoolean(false)
+            var captureReader: Thread? = null
+            var maxQueueAgeMs = 0L
+            var decodedFrames = 0L
             try {
                 val leaseDeadline = SystemClock.elapsedRealtime() + 3000L
                 do {
@@ -1577,9 +1589,14 @@ open class MainActivity : Activity() {
                 }
                 if (callMode(manager)) { gate.suspend(StopReason.MIC_BUSY); outcome = "Microphone busy"; return@Thread }
                 stage = 2L
+                val asrVerifyStart = SystemClock.elapsedRealtime()
                 val asrGood = vault.verifyWhile(model) { gate.current(t) && microphoneLease?.isCurrent() == true && power.enabled }
+                val asrVerifyMs = SystemClock.elapsedRealtime() - asrVerifyStart
+                val wakeVerifyStart = SystemClock.elapsedRealtime()
                 val wakeGood = wakeModel == null || wakeVault.verifyWhile(wakeModel) { gate.current(t) && microphoneLease?.isCurrent() == true && power.enabled }
+                val wakeVerifyMs = SystemClock.elapsedRealtime() - wakeVerifyStart
                 val verified = asrGood && wakeGood
+                FridayTrace.event(this, source, TraceEvent.MODEL_VERIFY_TIME, asrVerifyMs, wakeVerifyMs, verified.bit())
                 if (gate.current(t) && !verified) runOnUiThread {
                     if (!asrGood) asrVerified = false
                     if (!wakeGood) wakeVerified = false
@@ -1596,10 +1613,6 @@ open class MainActivity : Activity() {
                 val engine = StreamingSpeech(model)
                 speech = engine
                 keyword = wakeModel?.let { StreamingKeyword(it, WakeCalibrationStore(this).threshold()) }
-                val controlPassed = if (wakeTest) AcousticControl.check(this, source, engine, listOfNotNull(keyword as? StreamingKeyword))
-                    else AcousticControl.checkManual(this, source, engine)
-                // Synthetic control is diagnostic, never a substitute for live evidence.
-                if (!controlPassed) FridayTrace.event(this, source, TraceEvent.STOP_REASON, 24L)
                 initMs = SystemClock.elapsedRealtime() - init
                 FridayTrace.event(this, source, TraceEvent.MODEL_INIT, initMs)
                 stage = 4L
@@ -1626,25 +1639,81 @@ open class MainActivity : Activity() {
                 if (!gate.current(t) || !permitted() || callMode(manager)) {
                     gate.suspend(StopReason.MIC_BUSY); return@Thread
                 }
+                val recorderStart = SystemClock.elapsedRealtime()
                 rec.startRecording()
                 check(rec.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+                val captureStartedAt = SystemClock.elapsedRealtime()
+                FridayTrace.event(this, source, TraceEvent.RECORDER_START, captureStartedAt - recorderStart)
                 FridayTrace.event(this, source, TraceEvent.MIC_READY, maxOf(min, 6400).toLong(), MediaRecorder.AudioSource.MIC.toLong(), (rec.activeRecordingConfiguration?.isClientSilenced == true).bit())
                 if (!gate.capturing(t)) return@Thread
                 stage = 5L
                 update(t, practice?.let { "Ready — say ${it.prompt}" } ?: drill?.instruction ?: if (wakeTest) "Ready — say ${WakeConfig.PHRASE} and a command" else "Ready — speak now")
-                var deadline = SystemClock.elapsedRealtime() + if (wakeTest) 8_000 else 12_000
-                while (gate.current(t) && microphoneLease?.isCurrent() == true && SystemClock.elapsedRealtime() < deadline) {
-                    if (!permitted()) { gate.suspend(StopReason.PERMISSION); break }
-                    val n = rec.read(pcm, reads.filled, pcm.size - reads.filled, AudioRecord.READ_NON_BLOCKING)
-                    if (n < 0) FridayTrace.event(this, source, TraceEvent.AUDIO_READ_ERROR, n.toLong())
-                    when (reads.accept(n)) {
-                        PcmReadPolicy.Result.FRAME -> Unit
-                        PcmReadPolicy.Result.MORE -> continue
-                        PcmReadPolicy.Result.WAIT -> { Thread.sleep(8); continue }
-                        PcmReadPolicy.Result.DEAD -> { gate.fail(t, StopReason.MIC_BUSY); outcome = "Microphone disconnected — retry"; break }
-                        PcmReadPolicy.Result.STALLED -> { gate.fail(t, StopReason.MIC_BUSY); outcome = "No microphone audio — retry"; break }
-                        PcmReadPolicy.Result.ERROR -> error("capture failed")
+                captureDeadline.set(SystemClock.elapsedRealtime() + if (wakeTest) 8_000L else 12_000L)
+                captureReader = Thread({
+                    val readFrame = ShortArray(pcm.size)
+                    try {
+                        var sequence = 0L
+                        while (!captureStop.get() && gate.current(t) && microphoneLease?.isCurrent() == true &&
+                            SystemClock.elapsedRealtime() < captureDeadline.get()) {
+                            if (!permitted()) {
+                                gate.suspend(StopReason.PERMISSION)
+                                captureFailure.set("Microphone permission was removed")
+                                break
+                            }
+                            if (callMode(manager) || rec.activeRecordingConfiguration?.isClientSilenced == true) {
+                                gate.suspend(StopReason.MIC_BUSY)
+                                captureFailure.set("Microphone became unavailable")
+                                break
+                            }
+                            val n = rec.read(readFrame, reads.filled, readFrame.size - reads.filled, AudioRecord.READ_NON_BLOCKING)
+                            if (n < 0) FridayTrace.event(this@MainActivity, source, TraceEvent.AUDIO_READ_ERROR, n.toLong())
+                            when (reads.accept(n)) {
+                                PcmReadPolicy.Result.MORE -> continue
+                                PcmReadPolicy.Result.WAIT -> { Thread.sleep(6); continue }
+                                PcmReadPolicy.Result.FRAME -> {
+                                    val capturedAt = SystemClock.elapsedRealtimeNanos()
+                                    if (!frameQueue.offer(sequence, capturedAt, readFrame)) {
+                                        queueOverflow.set(true)
+                                        captureFailure.set("Audio decoder fell behind — retry")
+                                        gate.fail(t, StopReason.MIC_BUSY)
+                                        break
+                                    }
+                                    if (sequence == 0L) FridayTrace.event(this@MainActivity, source, TraceEvent.FIRST_FRAME,
+                                        ((capturedAt / 1_000_000L) - captureStartedAt).coerceAtLeast(0), readFrame.size.toLong())
+                                    sequence += readFrame.size
+                                }
+                                PcmReadPolicy.Result.DEAD -> { captureFailure.set("Microphone disconnected — retry"); break }
+                                PcmReadPolicy.Result.STALLED -> { captureFailure.set("No microphone audio — retry"); break }
+                                PcmReadPolicy.Result.ERROR -> { captureFailure.set("Microphone read failed — retry"); break }
+                            }
+                        }
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                    } catch (_: Exception) {
+                        captureFailure.compareAndSet(null, "Microphone capture stopped — retry")
+                    } finally {
+                        readFrame.fill(0)
+                        captureDone.set(true)
                     }
+                }, "friday-manual-capture").also { it.start() }
+                while (gate.current(t) && microphoneLease?.isCurrent() == true &&
+                    ((!captureDone.get() && SystemClock.elapsedRealtime() < captureDeadline.get()) || !frameQueue.isEmpty())) {
+                    if (!permitted()) { gate.suspend(StopReason.PERMISSION); break }
+                    val capturedFrame = frameQueue.poll(100L)
+                    if (capturedFrame == null) {
+                        if (captureDone.get()) break
+                        continue
+                    }
+                    if (capturedFrame.firstSample != captured) {
+                        capturedFrame.samples.fill(0)
+                        captureFailure.set("Audio continuity was lost — retry")
+                        gate.fail(t, StopReason.MIC_BUSY)
+                        break
+                    }
+                    maxQueueAgeMs = maxOf(maxQueueAgeMs,
+                        ((SystemClock.elapsedRealtimeNanos() - capturedFrame.capturedAtNanos) / 1_000_000L).coerceAtLeast(0))
+                    capturedFrame.samples.copyInto(pcm)
+                    capturedFrame.samples.fill(0)
                     if (!gate.current(t)) break
                     var frameLevel = 0f
                     for (i in pcm.indices) {
@@ -1659,6 +1728,7 @@ open class MainActivity : Activity() {
                     signal.observe(pcm)
                     val firstSample = captured
                     captured += pcm.size
+                    decodedFrames++
                     highestPeak = maxOf(highestPeak, frameLevel)
                     if (frameLevel >= 0.012f) nonQuiet++
                     if (captured % 16000L == 0L) {
@@ -1699,7 +1769,7 @@ open class MainActivity : Activity() {
                             gate.cancel(t)
                             break
                         }
-                        deadline = SystemClock.elapsedRealtime() + 12_000
+                        captureDeadline.set(SystemClock.elapsedRealtime() + 12_000L)
                         update(t, "Wake phrase detected — listening")
                         runOnUiThread { if (canUseFriday() && gate.current(t)) feedback.cue(cameraActivation, FridayCue.WAKE) }
                     } else {
@@ -1715,11 +1785,15 @@ open class MainActivity : Activity() {
                     if (captured % 16000L == 0L || ended) FridayTrace.event(this, source, TraceEvent.ENDPOINT, *endpointer.traceValues(nativeEndpoint))
                     decodeNs += SystemClock.elapsedRealtimeNanos() - start
                     pcm.fill(0); samples.fill(0f)
-                    if (ended && SystemClock.elapsedRealtime() < deadline && gate.finalizing(t)) {
+                    if (ended && SystemClock.elapsedRealtime() < captureDeadline.get() && gate.finalizing(t)) {
                         endpointNs = SystemClock.elapsedRealtimeNanos()
                         update(t, "", CardPhase.PROCESSING)
                         // Release the microphone before final text extraction and native teardown.
+                        captureStop.set(true)
                         rec.stop()
+                        captureReader?.join(1000L)
+                        captureReader = null
+                        frameQueue.clear()
                         callback?.let { rec.unregisterAudioRecordingCallback(it) }; callback = null
                         rec.release(); mic = null
                         if (gate.current(t)) {
@@ -1732,6 +1806,13 @@ open class MainActivity : Activity() {
                         }
                         break
                     }
+                }
+                captureFailure.get()?.let { message ->
+                    outcome = message
+                    if (gate.current(t)) gate.fail(t, StopReason.MIC_BUSY)
+                }
+                if (!gate.current(t) && microphoneLease?.isCurrent() != true && outcome == "Cancelled") {
+                    outcome = "Microphone session ended — retry"
                 }
                 if (gate.snapshot().state == AudioState.CAPTURING && gate.current(t)) {
                     FridayTrace.event(this, source, TraceEvent.ENDPOINT, *endpointer.traceValues(engine.endpoint()))
@@ -1747,6 +1828,12 @@ open class MainActivity : Activity() {
                 FridayTrace.exception(this, source, e, stage)
                 gate.fail(t, StopReason.ENGINE_FAILURE); outcome = "Native engine unavailable"
             } finally {
+                captureStop.set(true)
+                try { mic?.let { rec -> if (rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) rec.stop() } } catch (_: Exception) { }
+                try { captureReader?.join(1000L) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+                if (captureReader?.isAlive == true) captureReader?.interrupt()
+                captureReader = null
+                frameQueue.clear()
                 try { mic?.let { rec ->
                     try { if (rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) rec.stop() } catch (_: Exception) {}
                     try { callback?.let { rec.unregisterAudioRecordingCallback(it) } } catch (_: Exception) {}
@@ -1754,6 +1841,7 @@ open class MainActivity : Activity() {
                 } } finally {
                     try { modeListener?.let { manager.removeOnModeChangedListener(it) } } catch (_: Exception) {}
                     pcm.fill(0); samples.fill(0f); replay?.fill(0f); wakeHistory?.clear()
+                    FridayTrace.event(this, source, TraceEvent.QUEUE_SUMMARY, decodedFrames, maxQueueAgeMs, queueOverflow.get().bit())
                     FridayTrace.event(this, source, TraceEvent.AUDIO_SUMMARY, captured, nonQuiet, (highestPeak * 1000).toLong(), reads.partialReads, reads.emptyReads)
                     (speech as? StreamingSpeech)?.let { FridayTrace.event(this, source, TraceEvent.ASR_SUMMARY, *it.traceValues()) }
                     (keyword as? StreamingKeyword)?.let { FridayTrace.event(this, source, TraceEvent.KWS_SUMMARY, *it.traceValues()) }
@@ -1766,7 +1854,7 @@ open class MainActivity : Activity() {
                     FridayTrace.event(this, source, TraceEvent.SIGNAL, *signal.values())
                     FridayTrace.event(this, source, TraceEvent.FINISH, (if (outcome.startsWith("Timed out") || outcome == "Wake phrase not detected") StopReason.TIMEOUT else gate.snapshot().reason).ordinal.toLong(), captured, initMs, decodeNs / 1_000_000, pss)
                     val metrics = "Outcome: " + outcome +
-                        "\nEndpoint to worker cleanup ms: " + endpointToCleanup + "\nModel init ms: " + initMs +
+                        "\nEndpoint to worker cleanup ms: " + endpointToCleanup + "\nModel construction ms: " + initMs +
                         "\nDecode work ms: " + decodeNs / 1_000_000 +
                         "\nCaptured samples: " + captured +
                         "\nWake trial detected: " + detected +

@@ -34,6 +34,26 @@ class PcmReadPolicyTest {
         assertEquals(0, PcmReadPolicy().filled)
     }
 
+    @Test fun boundedCaptureQueueCopiesOrdersAndClearsFrames() {
+        val queue = CaptureFrameQueue(2)
+        val first = ShortArray(320) { it.toShort() }
+        assertTrue(queue.offer(0L, 100L, first))
+        first.fill(0)
+        assertTrue(queue.offer(320L, 200L, ShortArray(320) { 7 }))
+        assertFalse(queue.offer(640L, 300L, ShortArray(320) { 9 }))
+        assertEquals(2, queue.size())
+        val a = queue.poll(1)!!
+        val b = queue.poll(1)!!
+        assertEquals(0L, a.firstSample); assertEquals(320L, b.firstSample)
+        assertEquals(100L, a.capturedAtNanos); assertEquals(200L, b.capturedAtNanos)
+        assertEquals(319.toShort(), a.samples.last())
+        assertEquals(7.toShort(), b.samples.first())
+        a.samples.fill(0); b.samples.fill(0)
+        assertTrue(queue.offer(640L, 300L, ShortArray(320) { 11 }))
+        queue.clear()
+        assertTrue(queue.isEmpty())
+    }
+
     @Test fun calibrationComparesWithInstalledThresholdAndCanReturnToBaseline() {
         val trial = WakeCalibration(0.20f)
         repeat(20) { trial.record(listOf(true, true, false), true) }

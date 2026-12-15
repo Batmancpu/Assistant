@@ -1,6 +1,7 @@
 package com.mangoloads.siri
 
 import android.content.Context
+import android.os.SystemClock
 
 /** CI-verified synthetic speech, never user audio. Always discard test streams
  * before opening the microphone. This path has no command execution authority. */
@@ -23,6 +24,7 @@ internal object AcousticControl {
 
     fun check(context: Context, source: TraceSource, speech: StreamingSpeech?,
         detectors: List<StreamingKeyword>): Boolean {
+        val start = SystemClock.elapsedRealtime()
         var asrPassed = false
         var hits = 0L
         var loaded = false
@@ -47,6 +49,9 @@ internal object AcousticControl {
             frame.fill(0f)
             FridayTrace.event(context, source, TraceEvent.ACOUSTIC_CONTROL, loaded.bit(),
                 (speech != null).bit(), asrPassed.bit(), detectors.size.toLong(), hits)
+            FridayTrace.event(context, source, TraceEvent.ACOUSTIC_CONTROL_TIME,
+                (SystemClock.elapsedRealtime() - start).coerceAtLeast(0),
+                ((speech == null || asrPassed) && (detectors.isEmpty() || hits != 0L)).bit())
             // No test transcript, acoustic state, or simulated keyword can
             // become input to the actual command session.
             speech?.let { it.nextUtterance(); it.clearTraceCounters() }

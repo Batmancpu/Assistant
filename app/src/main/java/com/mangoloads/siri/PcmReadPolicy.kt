@@ -1,5 +1,8 @@
 package com.mangoloads.siri
 
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
+
 /** Bounded complete-frame assembly. A failed read never emits a partial frame. */
 internal class PcmReadPolicy(private val frameSize: Int = 320, private val maxEmptyReads: Int = 125) {
     init { require(frameSize > 0 && maxEmptyReads > 0) }
@@ -26,5 +29,29 @@ internal class PcmReadPolicy(private val frameSize: Int = 320, private val maxEm
         }
         partialReads++
         return Result.MORE
+    }
+}
+
+/** Bounded, content-only handoff from the recorder thread to one decoder owner. */
+internal data class AudioPcmFrame(val firstSample: Long, val capturedAtNanos: Long, val samples: ShortArray)
+
+internal class CaptureFrameQueue(private val capacity: Int = 40) {
+    init { require(capacity > 0) }
+    private val queue = ArrayBlockingQueue<AudioPcmFrame>(capacity)
+    fun offer(firstSample: Long, capturedAtNanos: Long, source: ShortArray): Boolean {
+        require(firstSample >= 0 && capturedAtNanos >= 0 && source.isNotEmpty())
+        val copy = source.copyOf()
+        if (queue.offer(AudioPcmFrame(firstSample, capturedAtNanos, copy))) return true
+        copy.fill(0)
+        return false
+    }
+    fun poll(timeoutMs: Long): AudioPcmFrame? = queue.poll(timeoutMs, TimeUnit.MILLISECONDS)
+    fun size() = queue.size
+    fun isEmpty() = queue.isEmpty()
+    fun clear() {
+        while (true) {
+            val frame = queue.poll() ?: break
+            frame.samples.fill(0)
+        }
     }
 }

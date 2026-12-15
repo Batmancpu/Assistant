@@ -199,8 +199,8 @@ internal class AcousticCalibrationPanel(
                     if (work.cancelled.get() || !activeLease.isCurrent()) return "Training stopped"
                     detectors.add(StreamingKeyword(model, threshold))
                 }
-                val controlPassed = AcousticControl.check(activity, TraceSource.TRAINING, recognizer, detectors)
                 FridayTrace.event(activity, TraceSource.TRAINING, TraceEvent.MODEL_INIT, SystemClock.elapsedRealtime() - init)
+                val controlPassed = AcousticControl.check(activity, TraceSource.TRAINING, recognizer, detectors)
                 val buffer = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
                 if (buffer <= 0) return "Microphone format unavailable"
                 val mic = AudioRecord(MediaRecorder.AudioSource.MIC, 16000, AudioFormat.CHANNEL_IN_MONO,

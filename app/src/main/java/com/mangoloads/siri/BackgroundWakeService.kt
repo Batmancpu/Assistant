@@ -271,10 +271,16 @@ class BackgroundWakeService : Service() {
                         lease.use {
                             stage = 2L
                             val keepGoing = { !stop.get() && !yielded.get() && lease.isCurrent() && unlockedInteractive() }
+                            val wakeVerifyStart = SystemClock.elapsedRealtime()
                             val wake = models.wake.installed()?.takeIf { models.wake.verifyWhile(it, keepGoing) }
+                            val wakeVerifyMs = SystemClock.elapsedRealtime() - wakeVerifyStart
                             if (!keepGoing()) { if (!unlockedInteractive()) suspendForScreen(); return@use }
+                            val asrVerifyStart = SystemClock.elapsedRealtime()
                             val asr = models.asr.installed()?.takeIf { models.asr.verifyWhile(it, keepGoing) }
+                            val asrVerifyMs = SystemClock.elapsedRealtime() - asrVerifyStart
                             if (!keepGoing()) { if (!unlockedInteractive()) suspendForScreen(); return@use }
+                            FridayTrace.event(this, TraceSource.WAKE, TraceEvent.MODEL_VERIFY_TIME, asrVerifyMs, wakeVerifyMs,
+                                (wake != null && asr != null).bit())
                             if (wake == null || asr == null) error("Offline model integrity check failed")
                             FridayTrace.event(this, TraceSource.WAKE, TraceEvent.MODEL_CHECK, 1L)
                             stage = 3L
@@ -348,8 +354,6 @@ class BackgroundWakeService : Service() {
         try {
             if (!unlockedInteractive()) { suspendForScreen(); return }
             if (stop.get() || yielded.get() || minimum <= 0) return
-            // A non-matching synthetic control at a personalized threshold is diagnostic, not a new wake.
-            AcousticControl.check(this, TraceSource.WAKE, null, listOf(detector))
             val mic = AudioRecord(MediaRecorder.AudioSource.MIC, 16000,
                 AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minimum, 6400))
             recorder = mic
@@ -366,6 +370,7 @@ class BackgroundWakeService : Service() {
             }
             recordListener = listener
             mic.registerAudioRecordingCallback(mainExecutor, listener)
+            val recorderStart = SystemClock.elapsedRealtime()
             try { mic.startRecording() } catch (e: IllegalStateException) {
                 if (yielded.get() || !MicrophoneRecoveryPolicy.available(audio.mode == AudioManager.MODE_NORMAL, recordingCount())) {
                     requestYield(16L); return
@@ -374,6 +379,8 @@ class BackgroundWakeService : Service() {
             }
             if (stop.get() || yielded.get()) return
             check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+            val captureStartedAt = SystemClock.elapsedRealtime()
+            FridayTrace.event(this, TraceSource.WAKE, TraceEvent.RECORDER_START, captureStartedAt - recorderStart)
             FridayTrace.event(this, TraceSource.WAKE, TraceEvent.MIC_READY, maxOf(minimum, 6400).toLong(), MediaRecorder.AudioSource.MIC.toLong(), (mic.activeRecordingConfiguration?.isClientSilenced == true).bit())
             if (mic.activeRecordingConfiguration?.isClientSilenced == true) {
                 FridayTrace.event(this, TraceSource.WAKE, TraceEvent.MIC_SILENCED)
@@ -386,6 +393,7 @@ class BackgroundWakeService : Service() {
             reader = Thread({ capture(mic) }, "friday-wake-capture").also { it.start() }
             var streamOrigin = -1L
             var readinessConfirmed = false
+            var firstFrameReported = false
             var heartbeat = SystemClock.elapsedRealtime()
             var traceHeartbeat = heartbeat
             while (!stop.get() && !yielded.get() && lease.isCurrent() && !deadRecorder.get() && !discontinuity.get()) {
@@ -399,6 +407,11 @@ class BackgroundWakeService : Service() {
                         break
                     }
                     countFrame(frame)
+                    if (!firstFrameReported) {
+                        firstFrameReported = true
+                        FridayTrace.event(this, TraceSource.WAKE, TraceEvent.FIRST_FRAME,
+                            (SystemClock.elapsedRealtime() - captureStartedAt).coerceAtLeast(0), frame.data.size.toLong())
+                    }
                     if (!readinessConfirmed) {
                         readinessConfirmed = true
                         lastEvent = "Awaiting wake phrase"

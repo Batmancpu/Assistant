@@ -32,6 +32,8 @@ import java.util.concurrent.atomic.AtomicReference
 
 /** Local assistant surface. Setup and permission navigation remain separate from recognition authority. */
 open class MainActivity : Activity() {
+    /** The system assistant gets a compact task surface; setup remains in the launcher activity. */
+    protected open val compactAssistantSurface = false
     private val models by lazy { WakeModelFiles(this) }
     private val vault get() = models.asr
     private val wakeVault get() = models.wake
@@ -648,8 +650,39 @@ open class MainActivity : Activity() {
                 insets
             }
         }
-        setContentView(scroll)
-        scroll.requestApplyInsets()
+        if (compactAssistantSurface) {
+            val compact = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = android.view.Gravity.CENTER_HORIZONTAL
+                setPadding(dp(20), dp(12), dp(20), dp(20))
+            }
+            listOf<View>(cameraActivation, interactionCard,
+                TextView(this).apply { text = "Friday"; textSize = 23f; setAccessibilityHeading(true) },
+                status, button).forEach { view ->
+                (view.parent as? android.view.ViewGroup)?.removeView(view)
+                compact.addView(view, if (view === cameraActivation) LinearLayout.LayoutParams(dp(64), dp(56))
+                    else LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+            }
+            compact.addView(Button(this).apply {
+                text = "Close Friday"
+                setOnClickListener {
+                    if (workerActive) {
+                        token?.let { gate.cancel(it) }
+                        status.text = "Stopping listening…"
+                    } else finish()
+                }
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+            compact.setOnApplyWindowInsetsListener { view, insets ->
+                val safe = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                view.setPadding(dp(20) + safe.left, dp(12) + safe.top, dp(20) + safe.right, dp(20) + safe.bottom)
+                insets
+            }
+            setContentView(compact)
+            compact.requestApplyInsets()
+        } else {
+            setContentView(scroll)
+            scroll.requestApplyInsets()
+        }
         registerReceiver(screenOffReceiver, android.content.IntentFilter(Intent.ACTION_SCREEN_OFF), RECEIVER_NOT_EXPORTED)
         power.listen(powerListener)
         getSystemService(PowerManager::class.java)?.addThermalStatusListener(mainExecutor, thermalListener)
@@ -714,7 +747,12 @@ open class MainActivity : Activity() {
         setupManual = Button(this); styleAction(setupManual); setupPanel.addView(setupManual)
         setupSkip = Button(this); styleAction(setupSkip); setupPanel.addView(setupSkip)
         if (javaClass == MainActivity::class.java) layout.addView(Button(this).apply {
-            text = "Run Friday system check"
+            text = "Quick Friday check"
+            styleAction(this, true)
+            setOnClickListener { checkPanel.showQuick() }
+        })
+        if (javaClass == MainActivity::class.java) layout.addView(Button(this).apply {
+            text = "Detailed Friday system check"
             styleAction(this, true)
             setOnClickListener { checkPanel.show() }
         })

@@ -20,6 +20,7 @@ internal class SystemCheck(private val a: Activity, private val registry: Permis
     private lateinit var box: LinearLayout
     private lateinit var message: TextView
     private var last=""
+    private var quick=false
     @Volatile private var cancelled=false
     @Volatile var busy=false
         private set
@@ -47,11 +48,22 @@ internal class SystemCheck(private val a: Activity, private val registry: Permis
     }
     fun show() {
         if(dialog?.isShowing==true || !WakeLifecycle.awake(a)) return
+        quick=false
         box=LinearLayout(a).apply { orientation=LinearLayout.VERTICAL }
         dialog=AlertDialog.Builder(a).setTitle("Friday system check").setView(ScrollView(a).apply { addView(box) })
             .setOnDismissListener { cancelled=true; dialog=null }.show()
         dialog?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         record("opened")
+        render()
+    }
+    fun showQuick() {
+        if(dialog?.isShowing==true || !WakeLifecycle.awake(a)) return
+        quick=true
+        box=LinearLayout(a).apply { orientation=LinearLayout.VERTICAL }
+        dialog=AlertDialog.Builder(a).setTitle("Friday · Quick check").setView(ScrollView(a).apply { addView(box) })
+            .setOnDismissListener { cancelled=true; quick=false; dialog=null }.show()
+        dialog?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        record("quick opened")
         render()
     }
     fun interrupt() { cancelled=true; if(dialog?.isShowing==true) record("paused busy=$busy") }
@@ -76,9 +88,26 @@ internal class SystemCheck(private val a: Activity, private val registry: Permis
     private fun render() {
         if(dialog?.isShowing!=true) return
         box.removeAllViews()
-        dialog?.setTitle("Friday · ${step+1}/11 · ${pages[step]}")
+        if(quick) dialog?.setTitle("Friday · Quick check") else dialog?.setTitle("Friday · ${step+1}/11 · ${pages[step]}")
         message=label(last).apply { accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE }
         if(busy) { button("Stop this check") { cancelled=true; note("Stopping…") }; return }
+        if(quick) {
+            label("Short, optional check. At voice prompts, say the full Hey Friday phrase. Recognition is measured without running the spoken command; no audio or transcript is saved. Media buttons submit a request only, so verify whether the player actually changed.")
+            label("Friday ${if(power.enabled) "on" else "off"} · ${WakeRuntimeReport(a).readSummary()}")
+            label("Microphone ${registry.snapshot().states[FridayCapability.MICROPHONE]?.label ?: "unknown"} · assistant ${registry.snapshot().states[FridayCapability.ASSISTANT]?.label ?: "unknown"} · thermal ${a.getSystemService(PowerManager::class.java)?.currentThermalStatus ?: "unknown"}")
+            if(registry.snapshot().states[FridayCapability.MICROPHONE]!=AccessState.GRANTED)
+                button("Allow microphone") { allow(FridayCapability.MICROPHONE) }
+            button("Check offline models") { runAudio(0) }
+            button("Test two spoken commands") { runAudio(4) }
+            button("Request media pause") { action("pause") }
+            button("Request media play") { action("play") }
+            permission(FridayCapability.WRITE_SETTINGS)
+            button("Copy this report") { export(false) }
+            button("Save report as .txt") { export(true) }
+            button("Open detailed system check") { quick=false; last=""; render() }
+            button("Close") { dialog?.dismiss() }
+            return
+        }
         if(step<10 && registry.snapshot().states[FridayCapability.MICROPHONE]==AccessState.SETTINGS_REQUIRED) button("Open app permissions") { a.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+a.packageName))) }
         if(!power.enabled && step<10) button("Turn Friday on") { power.setEnabled(true); render() }
         when(step) {
@@ -185,24 +214,26 @@ internal class SystemCheck(private val a: Activity, private val registry: Permis
         box.post { (box.parent as? ScrollView)?.scrollTo(0,0) }
     }
 
-    private fun runAudio() {
+    private fun runAudio(stageOverride:Int?=null) {
+        val stage=stageOverride ?: step
         if(blocked() || !power.enabled) { note("Friday is off or preparing models. Retry shortly, or skip."); render(); return }
-        if(step>0 && !registry.snapshot().granted(FridayCapability.MICROPHONE)) {
+        if(stage>0 && !registry.snapshot().granted(FridayCapability.MICROPHONE)) {
             note("Allow microphone access, then tap Run again."); allow(FridayCapability.MICROPHONE); return
         }
         WakeLifecycle.suspend(a)
-        record("begin")
+        record("begin stage=$stage quick=$quick")
         cancelled=false; busy=true; last="Preparing…"; render()
         Thread({
             val cpu=SystemClock.currentThreadTimeMillis()
             val start=now()
             var result="Recorded. Continue to the next check."
             try {
+                val quickPhrases = if(quick && stage==4) CheckAudioPolicy.quickPhrases else null
                 CheckAudio(a,{ !cancelled },{ text -> a.runOnUiThread { if(!cancelled && busy) note(text) } },
                     { line -> record(line)
-                        if(line.contains("unavailable") || line.contains("busy") || line.contains("silenced") || line.contains("competing") || line.contains("=false") && step==0)
+                        if(line.contains("unavailable") || line.contains("busy") || line.contains("silenced") || line.contains("competing") || line.contains("=false") && stage==0)
                             result="Some checks were unavailable. Details saved. Retry or continue."
-                    }).run(step)
+                    }).run(stage, quickPhrases)
             } catch(e:Exception) {
                 record("interrupted=${e.javaClass.simpleName}"); result="Interrupted or unavailable. Retry or continue."
             } catch(e:LinkageError) { record("nativeError"); result="Engine unavailable. Continue." }
@@ -217,7 +248,7 @@ internal class SystemCheck(private val a: Activity, private val registry: Permis
                     }
                 }
             }
-        },"friday-system-check").start()
+        },if(quick) "friday-quick-check" else "friday-system-check").start()
     }
     private fun action(phrase:String) {
         if(blocked() || !power.enabled || !WakeLifecycle.awake(a)) { note("Friday is busy or off"); return }

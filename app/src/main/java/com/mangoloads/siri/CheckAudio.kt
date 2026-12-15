@@ -5,6 +5,11 @@ import android.media.*
 import android.os.*
 import kotlin.math.abs
 
+internal object CheckAudioPolicy {
+    val quickPhrases = listOf("Hey Friday pause", "Hey Friday play")
+    fun includesWakeDetector(stage: Int) = stage == 2 || stage == 4
+}
+
 /** Bounded dry run. Audio and text never cross this live worker's boundary. */
 internal class CheckAudio(private val c: Context, private val live: () -> Boolean,
     private val prompt: (String) -> Unit, private val log: (String) -> Unit) {
@@ -14,7 +19,7 @@ internal class CheckAudio(private val c: Context, private val live: () -> Boolea
     private fun guard() { check(live() && WakeLifecycle.awake(c) && FridayPower(c).enabled &&
         requireNotNull(c.getSystemService(PowerManager::class.java)).currentThermalStatus < PowerManager.THERMAL_STATUS_SEVERE) }
 
-    fun run(stage: Int) {
+    fun run(stage: Int, phrasesOverride: List<String>? = null) {
         val start = now()
         var lease: MicrophoneLease? = null
         while (lease == null && now()-start < 2400) {
@@ -43,7 +48,7 @@ internal class CheckAudio(private val c: Context, private val live: () -> Boolea
                 }
                 return
             }
-            val wake = stage==2
+            val wake = CheckAudioPolicy.includesWakeDetector(stage)
             val speech = if(stage >= 3) {
                 val f = files.asr.installed()
                 if(f==null || !files.asr.verifyWhile(f) { guard(); true }) { log("speech unavailable"); return }
@@ -60,7 +65,7 @@ internal class CheckAudio(private val c: Context, private val live: () -> Boolea
                         personal = PersonalWakeStore(c).load()?.let { PersonalWakeDetector(it) }
                     }
                     log("setupMs=${now()-start} personal=${personal!=null} pssKiB=${Debug.getPss()}")
-                    val phrases = when(stage) {
+                    val phrases = phrasesOverride ?: when(stage) {
                         1 -> listOf("Stay quiet", "Testing one two three")
                         2 -> listOf("Hey Friday", "Hey Friday", "Hey Friday open settings", "Friday", "Every day", "My flight is on Friday")
                         3 -> listOf("Open settings", "Can you open WhatsApp", "Pause", "Play", "Increase the brightness", "Increase the volume by twenty five percent", "Set a timer for five minutes", "Cancel that")

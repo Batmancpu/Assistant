@@ -5,6 +5,7 @@ import android.os.SystemClock
 
 /** Non-exported assistant task. Normal launcher intents cannot request automatic capture. */
 class AssistantCommandActivity : MainActivity() {
+    override val compactAssistantSurface = true
     private var pendingActivation = false
     private var issuedAt = -1L
 

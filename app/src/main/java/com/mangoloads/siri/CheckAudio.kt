@@ -10,6 +10,23 @@ internal object CheckAudioPolicy {
     fun includesWakeDetector(stage: Int) = stage == 2 || stage == 4
 }
 
+internal data class CheckAudioSampleResult(
+    val usableFrames: Boolean,
+    val wakeDetected: Boolean?,
+    val intentMatched: Boolean?
+)
+
+internal data class QuickCheckScore(val samples: Int, val wakeHits: Int, val commandMatches: Int) {
+    val complete: Boolean get() = samples == CheckAudioPolicy.quickPhrases.size
+    val passed: Boolean get() = complete && wakeHits == samples && commandMatches == samples
+}
+
+internal fun scoreQuickCheck(results: List<CheckAudioSampleResult>) = QuickCheckScore(
+    samples = results.size,
+    wakeHits = results.count { it.usableFrames && it.wakeDetected == true },
+    commandMatches = results.count { it.usableFrames && it.intentMatched == true }
+)
+
 /** Bounded dry run. Audio and text never cross this live worker's boundary. */
 internal class CheckAudio(private val c: Context, private val live: () -> Boolean,
     private val prompt: (String) -> Unit, private val log: (String) -> Unit) {
@@ -19,7 +36,8 @@ internal class CheckAudio(private val c: Context, private val live: () -> Boolea
     private fun guard() { check(live() && WakeLifecycle.awake(c) && FridayPower(c).enabled &&
         requireNotNull(c.getSystemService(PowerManager::class.java)).currentThermalStatus < PowerManager.THERMAL_STATUS_SEVERE) }
 
-    fun run(stage: Int, phrasesOverride: List<String>? = null) {
+    fun run(stage: Int, phrasesOverride: List<String>? = null,
+            onSample: (CheckAudioSampleResult) -> Unit = {}) {
         val start = now()
         var lease: MicrophoneLease? = null
         while (lease == null && now()-start < 2400) {
@@ -79,7 +97,8 @@ internal class CheckAudio(private val c: Context, private val live: () -> Boolea
                         Thread.sleep(850)
                         guard()
                         log("sample=$i expected=$phrase")
-                        capture(phrase+hint,engine,detectors,personal,activeLease,if(stage==1) 2800 else if(phrase.length>25) 6000 else 3900)
+                        onSample(capture(phrase+hint,engine,detectors,personal,activeLease,
+                            if(stage==1) 2800 else if(phrase.length>25) 6000 else 3900))
                     }
                 } finally { detectors.forEach { it.close() }; personal?.close() }
             }
@@ -87,10 +106,10 @@ internal class CheckAudio(private val c: Context, private val live: () -> Boolea
     }
 
     private fun capture(phrase: String, engine: StreamingSpeech?, detectors: List<StreamingKeyword>,
-                        personal: PersonalWakeDetector?, lease: MicrophoneLease, limit: Int) {
+                        personal: PersonalWakeDetector?, lease: MicrophoneLease, limit: Int): CheckAudioSampleResult {
         val t = now()
         if(audio.mode!=AudioManager.MODE_NORMAL || audio.activeRecordingConfigurations.isNotEmpty()) {
-            log("competing recorder or call"); return
+            log("competing recorder or call"); return CheckAudioSampleResult(false, null, null)
         }
         val mono=AudioFormat.CHANNEL_IN_MONO
         val pcm=AudioFormat.ENCODING_PCM_16BIT
@@ -123,9 +142,9 @@ internal class CheckAudio(private val c: Context, private val live: () -> Boolea
             while(now()-begin<limit && lease.isCurrent()) {
                 guard()
                 if(audio.mode!=AudioManager.MODE_NORMAL || r.activeRecordingConfiguration?.isClientSilenced==true ||
-                    audio.activeRecordingConfigurations.size>1) { log("interrupted or silenced"); return }
+                    audio.activeRecordingConfigurations.size>1) { log("interrupted or silenced"); return CheckAudioSampleResult(frames>0, null, null) }
                 val n=r.read(buf,used,320-used,AudioRecord.READ_NON_BLOCKING)
-                if(n<0) { log("readError=$n"); return }
+                if(n<0) { log("readError=$n"); return CheckAudioSampleResult(frames>0, null, null) }
                 if(n==0) { empty++; Thread.sleep(6); continue }
                 used+=n
                 if(used<320) { partial++; continue }
@@ -165,7 +184,7 @@ internal class CheckAudio(private val c: Context, private val live: () -> Boolea
             r.release()
             buf.fill(0); frame.fill(0f)
         }
-        if (!lease.isCurrent()) return
+        if (!lease.isCurrent()) return CheckAudioSampleResult(frames>0, null, null)
         guard()
         if(detectors.isNotEmpty()) log("hitMs20_25_30=${hits.joinToString()} personalMs=$personalAt")
         if(engine!=null) {
@@ -177,7 +196,11 @@ internal class CheckAudio(private val c: Context, private val live: () -> Boolea
             val words=raw.lowercase().split(' ').filter { it.isNotBlank() }
             val ref=phrase.lowercase().split(' ')
             log("firstTextMs=$first firstIntentMs=$parsed endpointMs=$endpoint exact=${raw.equals(phrase,true)} words=${words.size} edits=${distance(words,ref)} wakePrefix=${WakeTrialCommand.fullCommand(raw)!=null} parsed=${cmd!=null} intentMatch=${gold!=null && cmd==gold} stable=${gate.stableFinal(body,engine.endpoint())!=null} asr=${engine.traceValues().joinToString()}")
+            return CheckAudioSampleResult(frames>0,
+                if (detectors.isEmpty()) null else hits.any { it >= 0 } || personalAt >= 0,
+                gold != null && cmd == gold)
         }
+        return CheckAudioSampleResult(frames>0, if (detectors.isEmpty()) null else hits.any { it >= 0 } || personalAt >= 0, null)
     }
     private fun distance(a:List<String>, b:List<String>): Int {
         var row=IntArray(b.size+1){it}

@@ -23,6 +23,7 @@ class AssistantCommandActivity : MainActivity() {
         val current = fresh(issuedAt, SystemClock.elapsedRealtime())
         FridayTrace.event(this, TraceSource.NATIVE, TraceEvent.ASSISTANT_FOCUS, current.bit())
         if (current) activateFromSystemAssistant()
+        else showAssistantNotice("That request expired. Start a fresh assistant gesture or open Friday from the app.")
     }
 
     companion object {

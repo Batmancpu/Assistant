@@ -220,6 +220,7 @@ internal class SystemCheck(private val a: Activity, private val registry: Permis
         if(stage>0 && !registry.snapshot().granted(FridayCapability.MICROPHONE)) {
             note("Allow microphone access, then tap Run again."); allow(FridayCapability.MICROPHONE); return
         }
+        val quickSpeechCheck=quick && stage==4
         WakeLifecycle.suspend(a)
         record("begin stage=$stage quick=$quick")
         cancelled=false; busy=true; last="Preparing…"; render()
@@ -227,13 +228,22 @@ internal class SystemCheck(private val a: Activity, private val registry: Permis
             val cpu=SystemClock.currentThreadTimeMillis()
             val start=now()
             var result="Recorded. Continue to the next check."
+            val samples=mutableListOf<CheckAudioSampleResult>()
             try {
-                val quickPhrases = if(quick && stage==4) CheckAudioPolicy.quickPhrases else null
+                val quickPhrases = if(quickSpeechCheck) CheckAudioPolicy.quickPhrases else null
                 CheckAudio(a,{ !cancelled },{ text -> a.runOnUiThread { if(!cancelled && busy) note(text) } },
                     { line -> record(line)
                         if(line.contains("unavailable") || line.contains("busy") || line.contains("silenced") || line.contains("competing") || line.contains("=false") && stage==0)
                             result="Some checks were unavailable. Details saved. Retry or continue."
-                    }).run(stage, quickPhrases)
+                    }).run(stage, quickPhrases) { samples.add(it) }
+                if(quickSpeechCheck) {
+                    val score=scoreQuickCheck(samples)
+                    result=when {
+                        !score.complete -> "Check incomplete (${score.samples}/2). Friday did not confirm both samples. Retry when the microphone is available."
+                        score.passed -> "Wake phrase and both spoken commands matched (2/2). No command was executed."
+                        else -> "Could not confirm both wake phrases and commands (wake ${score.wakeHits}/2, commands ${score.commandMatches}/2). Retry in a quiet area."
+                    }
+                }
             } catch(e:Exception) {
                 record("interrupted=${e.javaClass.simpleName}"); result="Interrupted or unavailable. Retry or continue."
             } catch(e:LinkageError) { record("nativeError"); result="Engine unavailable. Continue." }

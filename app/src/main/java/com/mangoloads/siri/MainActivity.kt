@@ -664,6 +664,13 @@ open class MainActivity : Activity() {
                     else LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
             }
             compact.addView(Button(this).apply {
+                text = "Open full Friday setup"
+                setOnClickListener {
+                    startActivity(Intent(this@MainActivity, MainActivity::class.java))
+                    finish()
+                }
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+            compact.addView(Button(this).apply {
                 text = "Close Friday"
                 setOnClickListener {
                     if (workerActive) {
@@ -1536,6 +1543,11 @@ open class MainActivity : Activity() {
         }
         // All foreground activations use the same microphone handoff.
         start(waitForLease = true)
+    }
+
+    protected fun showAssistantNotice(message: String) {
+        status.text = message
+        showCard(CardPhase.ERROR, message)
     }
 
     @Suppress("DEPRECATION")

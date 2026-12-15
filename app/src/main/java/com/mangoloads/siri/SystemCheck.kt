@@ -7,7 +7,6 @@ import android.os.*
 import android.provider.Settings
 import android.view.View
 import android.widget.*
-import java.security.MessageDigest
 
 internal class SystemCheck(private val a: Activity, private val registry: PermissionRegistry,
     private val allow: (FridayCapability)->Unit, private val blocked: ()->Boolean,
@@ -25,12 +24,33 @@ internal class SystemCheck(private val a: Activity, private val registry: Permis
     @Volatile var busy=false
         private set
     private var document=""
+    init {
+        if(store.getInt("journal-schema",0)<CheckLogFormat.SCHEMA) {
+            store.edit().remove("log").putInt("journal-schema",CheckLogFormat.SCHEMA).apply()
+        }
+    }
     private val pages=listOf("Offline engines","Microphone","Hey Friday","Commands without wake","Continuous speech",
         "Language coverage","Real controls","Hands-free movie control","Keyboard handoff","Lock and unlock","Report")
     private fun now()=SystemClock.elapsedRealtime()
     @Synchronized private fun record(line:String) {
-        val old=store.getString("log","").orEmpty()
-        store.edit().putString("log",(old+"${now()} stage=$step $line\n").takeLast(48000)).apply()
+        val elapsed=(now()-runStart()).coerceAtLeast(0)
+        val entry=CheckLogPolicy.reduce(line,step,elapsed)
+        val old=CheckLogFormat.sanitize(store.getString("log","").orEmpty())
+        store.edit().putInt("journal-schema",CheckLogFormat.SCHEMA)
+            .putString("log",CheckLogFormat.append(old,entry)).apply()
+    }
+    private fun runStart():Long {
+        val saved=store.getLong("run-start",-1L)
+        if(saved in 0..now()) return saved
+        val current=now()
+        store.edit().putLong("run-start",current).apply()
+        return current
+    }
+    private fun beginRun(mode:Int, fresh:Boolean) {
+        if(fresh || store.getInt("mode", -1)!=mode) {
+            store.edit().putInt("journal-schema",CheckLogFormat.SCHEMA).putInt("mode",mode)
+                .remove("log").remove("run-start").apply()
+        }
     }
     private fun note(text:String) {
         last=text
@@ -48,21 +68,21 @@ internal class SystemCheck(private val a: Activity, private val registry: Permis
     }
     fun show() {
         if(dialog?.isShowing==true || !WakeLifecycle.awake(a)) return
+        beginRun(0,false)
         quick=false
         box=LinearLayout(a).apply { orientation=LinearLayout.VERTICAL }
         dialog=AlertDialog.Builder(a).setTitle("Friday system check").setView(ScrollView(a).apply { addView(box) })
             .setOnDismissListener { cancelled=true; dialog=null }.show()
-        dialog?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         record("opened")
         render()
     }
     fun showQuick() {
         if(dialog?.isShowing==true || !WakeLifecycle.awake(a)) return
+        beginRun(1,true)
         quick=true
         box=LinearLayout(a).apply { orientation=LinearLayout.VERTICAL }
         dialog=AlertDialog.Builder(a).setTitle("Friday · Quick check").setView(ScrollView(a).apply { addView(box) })
             .setOnDismissListener { cancelled=true; quick=false; dialog=null }.show()
-        dialog?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         record("quick opened")
         render()
     }
@@ -87,6 +107,8 @@ internal class SystemCheck(private val a: Activity, private val registry: Permis
     }
     private fun render() {
         if(dialog?.isShowing!=true) return
+        if(!quick && step==8) dialog?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        else dialog?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         box.removeAllViews()
         if(quick) dialog?.setTitle("Friday · Quick check") else dialog?.setTitle("Friday · ${step+1}/11 · ${pages[step]}")
         message=label(last).apply { accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE }
@@ -104,7 +126,8 @@ internal class SystemCheck(private val a: Activity, private val registry: Permis
             permission(FridayCapability.WRITE_SETTINGS)
             button("Copy this report") { export(false) }
             button("Save report as .txt") { export(true) }
-            button("Open detailed system check") { quick=false; last=""; render() }
+            button("Delete saved diagnostics") { deleteSaved() }
+            button("Open detailed system check") { beginRun(0,true); quick=false; last=""; render() }
             button("Close") { dialog?.dismiss() }
             return
         }
@@ -204,9 +227,10 @@ internal class SystemCheck(private val a: Activity, private val registry: Permis
         if(step==10) {
             button("Copy complete report") { export(false) }
             button("Save report as .txt") { export(true) }
+            button("Delete saved diagnostics") { deleteSaved() }
             button("New check…") {
                 AlertDialog.Builder(a).setMessage("Replace the previous check results?").setPositiveButton("Start over") { _,_ ->
-                    step=0; store.edit().clear().apply(); last=""; render()
+                    step=0; store.edit().clear().apply(); beginRun(0,true); record("opened"); last=""; render()
                 }.setNegativeButton("Cancel",null).show()
             }
         }
@@ -298,50 +322,70 @@ internal class SystemCheck(private val a: Activity, private val registry: Permis
         record("action=$phrase result=$result ms=${now()-t}")
         note("$result · ${now()-t} ms")
     }
+    private fun deleteSaved() {
+        AlertDialog.Builder(a).setTitle("Delete saved diagnostics?")
+            .setMessage("This clears saved system-check progress, technical events and pending reports. It does not change permissions, timers or models.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Delete") { _,_ ->
+                store.edit().clear().apply(); document=""; step=0; last="Deleting saved diagnostics…"; render()
+                FridayTrace.clear(a) { ok -> a.runOnUiThread {
+                    if(dialog?.isShowing==true) { last=if(ok) "Saved diagnostics deleted." else "Some diagnostic history could not be cleared. Retry deletion."; render() }
+                } }
+            }.show()
+    }
     private fun export(file:Boolean) {
         val pm=requireNotNull(a.getSystemService(PowerManager::class.java))
         val audio=requireNotNull(a.getSystemService(AudioManager::class.java))
         val info=ActivityManager.MemoryInfo()
         requireNotNull(a.getSystemService(ActivityManager::class.java)).getMemoryInfo(info)
+        val modelFiles=WakeModelFiles(a)
         val snapshot=buildString {
-            appendLine("FRIDAY_CHECK_V1 version=${a.packageManager.getPackageInfo(a.packageName,0).versionName} sdk=${Build.VERSION.SDK_INT} abi=${Build.SUPPORTED_ABIS.firstOrNull()} elapsedMs=${now()}")
+            appendLine("FRIDAY_CHECK_V2 schema=${CheckLogFormat.SCHEMA} version=${a.packageManager.getPackageInfo(a.packageName,0).versionName} sdk=${Build.VERSION.SDK_INT} abi=${Build.SUPPORTED_ABIS.firstOrNull()} elapsedMs=${now()}")
+            appendLine("asrRevision=${modelFiles.asr.installed()?.name ?: "unavailable"} wakeRevision=${modelFiles.wake.installed()?.name ?: "unavailable"}")
             appendLine("cores=${Runtime.getRuntime().availableProcessors()} availableMiB=${info.availMem/1048576} lowMemory=${info.lowMemory} thermal=${pm.currentThermalStatus} saver=${pm.isPowerSaveMode} exempt=${pm.isIgnoringBatteryOptimizations(a.packageName)} restricted=${a.getSystemService(ActivityManager::class.java)?.isBackgroundRestricted}")
             appendLine("audioMode=${audio.mode} muted=${audio.isMicrophoneMute} activeRecorders=${audio.activeRecordingConfigurations.size} pssKiB=${Debug.getPss()} nativeBytes=${Debug.getNativeHeapAllocatedSize()}")
             appendLine(registry.snapshot())
             appendLine("power=${power.enabled} wakeWanted=${WakeLifecycle.wanted(a)} threshold=${WakeCalibrationStore(a).threshold()} profileDirect=${prefs.getBoolean("personal-wake-direct",false)} expanded=${prefs.getBoolean("expanded-wake-direct",false)} direct=${prefs.getBoolean("direct-local-timers",true)}")
             appendLine(WakeRuntimeReport(a).readSummary())
             appendLine(HandsFreeTrial.summary(a))
-            appendLine("0=controls 1=mic 2=KWS 3=ASR 4=prefix 5=grammar 6=actions 7=media 8=keyboard 9=lock. -1=unobserved. Times elapsed ms. Bounded history.")
-            appendLine(store.getString("log",""))
+            appendLine("schema|elapsedMs|stage|eventCode|a|b|c|d")
+            appendLine("eventCodes="+CheckEvent.entries.joinToString(",") { "${it.code}:${it.name}" })
+            appendLine(CheckLogFormat.sanitize(store.getString("log","").orEmpty()))
         }
-        FridayTrace.export(a) { history ->
-            val body=snapshot+history
-            val hash=MessageDigest.getInstance("SHA-256").digest(body.toByteArray()).joinToString("") { "%02x".format(it) }
-            val report="$body\nEND sha256=$hash"
-            a.runOnUiThread {
-                if(a.isDestroyed || !WakeLifecycle.awake(a) || dialog?.isShowing!=true) return@runOnUiThread
-                try {
-                    if(file) {
-                        document=report
-                        a.startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                            addCategory(Intent.CATEGORY_OPENABLE); type="text/plain"; putExtra(Intent.EXTRA_TITLE,"Friday-check.txt")
-                        }, 6501)
-                    } else {
-                        val clip=ClipData.newPlainText("Friday check",report)
-                        clip.description.extras=PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE,true) }
-                        requireNotNull(a.getSystemService(ClipboardManager::class.java)).setPrimaryClip(clip)
-                        note("Copied ${report.length} characters.")
-                    }
-                } catch(e:Exception) { note("Export unavailable. Try the other method.") }
+        val body=snapshot
+        val bytes=body.toByteArray(Charsets.UTF_8)
+        if(bytes.size>CheckReportFormat.MAX_BYTES) { note("Report exceeds the safe export limit. Delete old check data and retry."); return }
+        val report=CheckReportFormat.create(body)
+        try {
+            if(file) {
+                document=report
+                store.edit().putString("pending-report",report).apply()
+                a.startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE); type="text/plain"; putExtra(Intent.EXTRA_TITLE,"Friday-check.txt")
+                }, 6501)
+            } else {
+                val clip=ClipData.newPlainText("Friday check",report)
+                clip.description.extras=PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE,true) }
+                requireNotNull(a.getSystemService(ClipboardManager::class.java)).setPrimaryClip(clip)
+                note("Copied ${report.length} characters. Clipboard contents may be visible to other apps.")
             }
-        }
+        } catch(e:Exception) { note("Export unavailable. Try the other method.") }
     }
     fun save(uri:android.net.Uri?) {
-        if(uri==null || document.isEmpty()) return
-        val body=document; document=""
+        val body=document.ifEmpty { store.getString("pending-report","").orEmpty() }
+        if(uri==null) { document=""; store.edit().remove("pending-report").apply(); if(dialog?.isShowing==true) note("Save cancelled. The report remains available to copy or save again."); return }
+        if(body.isEmpty()) { if(dialog?.isShowing==true) note("No pending report. Generate it again."); return }
+        if(!CheckReportFormat.verifies(body)) { if(dialog?.isShowing==true) note("Saved report failed its integrity check. Generate a new report."); return }
         Thread {
-            val ok=runCatching { requireNotNull(a.contentResolver.openOutputStream(uri,"wt")).use { it.write(body.toByteArray()) } }.isSuccess
-            a.runOnUiThread { if(dialog?.isShowing==true) note(if(ok) "Saved Friday-check.txt" else "Save failed. Try Copy.") }
+            val expected=body.toByteArray(Charsets.UTF_8)
+            val ok=runCatching {
+                requireNotNull(a.contentResolver.openOutputStream(uri,"wt")).use { it.write(expected); it.flush() }
+                val written=requireNotNull(a.contentResolver.openInputStream(uri)).use { it.readNBytes(expected.size+1) }
+                written.contentEquals(expected) && CheckReportFormat.verifies(String(written,Charsets.UTF_8))
+            }.getOrDefault(false)
+            a.runOnUiThread {
+                if(ok) { document=""; store.edit().remove("pending-report").apply() }
+                if(dialog?.isShowing==true) note(if(ok) "Saved and verified Friday-check.txt (${expected.size} bytes)." else "Save could not be verified. Retry or copy the report.")
+            }
         }.start()
     }
 }

@@ -106,6 +106,20 @@ internal object FridayTrace {
         }
         event(context, source, TraceEvent.ERROR, category, stage)
     }
+    /** Explicit deletion for the user's local, bounded diagnostic history. */
+    fun clear(context: Context, complete: (Boolean) -> Unit = {}) {
+        val app = context.applicationContext
+        val clear = Runnable {
+            val ok = try {
+                locked(app) { file -> android.util.AtomicFile(file).delete() }
+                dropped.set(0)
+                true
+            } catch (_: Exception) { false }
+            complete(ok)
+        }
+        try { io.execute(clear) }
+        catch (_: java.util.concurrent.RejectedExecutionException) { Thread(clear, "friday-diagnostic-delete").start() }
+    }
     /** Explicit export only. Read on a separate short-lived worker if writer is saturated. */
     fun export(context: Context, result: (String) -> Unit) {
         val app = context.applicationContext

@@ -156,7 +156,6 @@ open class MainActivity : Activity() {
         }
         if (!setupPrefs.contains("welcome-seen") && setupStep > 0) setupPrefs.edit().putBoolean("welcome-seen", true).apply()
         bootstrapAvailable = assets.list("bootstrap")?.toSet()?.containsAll(listOf("asr.zip", "kws.zip")) == true
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val pages = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         fun page() = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1483,6 +1482,9 @@ open class MainActivity : Activity() {
 
     private fun showCard(phase: CardPhase, detail: String, dismiss: Boolean = false) {
         if (!canUseFriday()) return
+        if (phase in setOf(CardPhase.ACTIVATING, CardPhase.LISTENING, CardPhase.PROCESSING, CardPhase.CONFIRMATION))
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        else if (!workerActive) window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         interactionCard.removeCallbacks(dismissCard)
         interactionCard.render(phase, detail)
         cameraActivation.removeCallbacks(clearLens)
@@ -1497,6 +1499,7 @@ open class MainActivity : Activity() {
         cameraActivation.clearEffect()
         confirmation.cancel()
         confirmationButton.visibility = View.GONE
+        if (!workerActive && noticeDialog?.isShowing != true) window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
 
     override fun onPause() {
@@ -1578,7 +1581,8 @@ open class MainActivity : Activity() {
         stopService(Intent(this, BackgroundWakeService::class.java))
         // Acquire on the worker, not the UI thread.
         var microphoneLease: MicrophoneLease? = null
-        token = t; workerActive = true; button.text = "Cancel"; status.text = "Loading model…"
+        token = t; workerActive = true; window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        button.text = "Cancel"; status.text = "Loading model…"
         renderModel()
         showCard(CardPhase.ACTIVATING, "")
         feedback.cue(cameraActivation, FridayCue.MANUAL, allowSound = !wakeTest)

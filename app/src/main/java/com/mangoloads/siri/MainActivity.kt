@@ -219,16 +219,42 @@ open class MainActivity : Activity() {
                     .setPositiveButton("Remove models") { _, _ ->
                         if (canUseFriday() && !workerActive && !importing) {
                             hideConfirmation()
-                            val lease = try { MicrophoneLease.acquire(this@MainActivity, CapturePath.MODEL_IMPORT) } catch (_: Exception) { null }
-                            if (lease == null) {
-                                status.text = "Turn Friday off and wait for the microphone to release"
-                                return@setPositiveButton
-                            }
-                            val (asrRemoved, wakeRemoved) = lease.use { vault.reset() to wakeVault.reset() }
-                            asrVerified = false; wakeVerified = false
-                            status.text = if (asrRemoved && wakeRemoved) "Choose the ASR model pack to continue" else "Could not remove all model files"
+                            importing = true
+                            modelWorkCancelled = false
+                            WakeLifecycle.suspend(this@MainActivity)
+                            status.text = "Removing model packs…"
                             renderModel()
-                            if (bootstrapAvailable) provisionBundledModels()
+                            Thread({
+                                val deadline = SystemClock.elapsedRealtime() + 3000L
+                                var lease: MicrophoneLease? = null
+                                while (lease == null && SystemClock.elapsedRealtime() < deadline &&
+                                    !modelWorkCancelled && WakeLifecycle.awake(this@MainActivity) && power.enabled) {
+                                    lease = try { MicrophoneLease.acquire(this@MainActivity, CapturePath.MODEL_IMPORT) }
+                                        catch (_: Exception) { null }
+                                    if (lease == null) Thread.sleep(50)
+                                }
+                                var resetAttempted = false
+                                val removed = try { lease?.use { current ->
+                                    if (!current.isCurrent() || modelWorkCancelled || !WakeLifecycle.awake(this@MainActivity) || !power.enabled) null
+                                    else {
+                                        resetAttempted = true
+                                        vault.reset() to wakeVault.reset()
+                                    }
+                                } } catch (_: Exception) { null } catch (_: LinkageError) { null }
+                                runOnUiThread {
+                                    importing = false
+                                    if (resetAttempted) { asrVerified = false; wakeVerified = false }
+                                    if (!isDestroyed && canUseFriday()) {
+                                        status.text = when (removed) {
+                                            null -> if (resetAttempted) "Could not finish removing the model packs" else "Microphone stayed busy or Friday was interrupted — models kept"
+                                            Pair(true, true) -> "Choose the ASR model pack to continue"
+                                            else -> "Some model files could not be removed"
+                                        }
+                                        renderModel()
+                                        if (removed == Pair(true, true) && bootstrapAvailable) provisionBundledModels()
+                                    }
+                                }
+                            }, "friday-model-remove").start()
                         }
                     }.create()
                 noticeDialog = dialog
@@ -1295,7 +1321,8 @@ open class MainActivity : Activity() {
                 input.use {
                     val destination = if (wake) wakeVault else vault
                     val lease = modelImportLease(keepGoing) ?: error("Microphone resources still in use")
-                    lease.use { destination.installWhile(input, keepGoing, if (wake) ::smokeWake else ::smokeAsr) }
+                    lease.use { current -> destination.installWhile(input,
+                        { keepGoing() && current.isCurrent() }, if (wake) ::smokeWake else ::smokeAsr) }
                 }
                 "Model ready"
             } catch (_: Exception) {
@@ -1543,10 +1570,15 @@ open class MainActivity : Activity() {
                     outcome = "Previous capture is still releasing — retry"
                     return@Thread
                 }
+                if (microphoneLease?.receiptCurrent() != true) {
+                    gate.fail(t, StopReason.LIFECYCLE)
+                    outcome = "Microphone session changed — retry"
+                    return@Thread
+                }
                 if (callMode(manager)) { gate.suspend(StopReason.MIC_BUSY); outcome = "Microphone busy"; return@Thread }
                 stage = 2L
-                val asrGood = vault.verifyWhile(model) { gate.current(t) && power.enabled }
-                val wakeGood = wakeModel == null || wakeVault.verifyWhile(wakeModel) { gate.current(t) && power.enabled }
+                val asrGood = vault.verifyWhile(model) { gate.current(t) && microphoneLease?.isCurrent() == true && power.enabled }
+                val wakeGood = wakeModel == null || wakeVault.verifyWhile(wakeModel) { gate.current(t) && microphoneLease?.isCurrent() == true && power.enabled }
                 val verified = asrGood && wakeGood
                 if (gate.current(t) && !verified) runOnUiThread {
                     if (!asrGood) asrVerified = false
@@ -1601,7 +1633,7 @@ open class MainActivity : Activity() {
                 stage = 5L
                 update(t, practice?.let { "Ready — say ${it.prompt}" } ?: drill?.instruction ?: if (wakeTest) "Ready — say ${WakeConfig.PHRASE} and a command" else "Ready — speak now")
                 var deadline = SystemClock.elapsedRealtime() + if (wakeTest) 8_000 else 12_000
-                while (gate.current(t) && SystemClock.elapsedRealtime() < deadline) {
+                while (gate.current(t) && microphoneLease?.isCurrent() == true && SystemClock.elapsedRealtime() < deadline) {
                     if (!permitted()) { gate.suspend(StopReason.PERMISSION); break }
                     val n = rec.read(pcm, reads.filled, pcm.size - reads.filled, AudioRecord.READ_NON_BLOCKING)
                     if (n < 0) FridayTrace.event(this, source, TraceEvent.AUDIO_READ_ERROR, n.toLong())

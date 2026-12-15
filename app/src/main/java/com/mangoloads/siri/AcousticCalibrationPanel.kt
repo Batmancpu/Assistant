@@ -189,14 +189,14 @@ internal class AcousticCalibrationPanel(
         val features = ArrayList<FloatArray>(150)
         var speech: StreamingSpeech? = null
         try {
-            lease.use {
-                if (work.cancelled.get()) return "Training stopped"
+            lease.use { activeLease ->
+                if (work.cancelled.get() || !activeLease.receiptCurrent()) return "Training stopped"
                 val init = SystemClock.elapsedRealtime()
                 val recognizer = StreamingSpeech(asr)
                 speech = recognizer
                 val thresholds = if (liveCheck) listOf(WakeThresholds.candidates[run.currentIndex]) else WakeThresholds.candidates
                 for (threshold in thresholds) {
-                    if (work.cancelled.get()) return "Training stopped"
+                    if (work.cancelled.get() || !activeLease.isCurrent()) return "Training stopped"
                     detectors.add(StreamingKeyword(model, threshold))
                 }
                 val controlPassed = AcousticControl.check(activity, TraceSource.TRAINING, recognizer, detectors)
@@ -238,10 +238,10 @@ internal class AcousticCalibrationPanel(
                         hits = BooleanArray(detectors.size); active = false
                     }
                     val reads = PcmReadPolicy(pcm.size)
-                    while (!work.cancelled.get() && !done() && SystemClock.elapsedRealtime() < deadline) {
+                    while (!work.cancelled.get() && activeLease.isCurrent() && !done() && SystemClock.elapsedRealtime() < deadline) {
                         if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ||
                             audio.mode != AudioManager.MODE_NORMAL || mic.activeRecordingConfiguration?.isClientSilenced == true) return "Microphone permission or access interrupted"
-                        while (!work.cancelled.get()) {
+                        while (!work.cancelled.get() && activeLease.isCurrent()) {
                             if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ||
                                 audio.mode != AudioManager.MODE_NORMAL || mic.activeRecordingConfiguration?.isClientSilenced == true)
                                 return "Microphone permission or access interrupted"
@@ -341,7 +341,7 @@ internal class AcousticCalibrationPanel(
                         show(result + if (!liveCheck) (if (accepted) " · sample collected" else " · repeat this prompt") else if (savedProfile != null) " · personal hits ${counts.personalHits}/${counts.personalAttempts}" else "", raw, final = true)
                         if (done()) {
                             if (!liveCheck) synchronized(work) {
-                                if (!work.cancelled.get()) {
+                                if (!work.cancelled.get() && activeLease.isCurrent()) {
                                     val profile = personal.validatedProfile()
                                     if (profile != null) profile.use {
                                         try { PersonalWakeStore(activity).save(it); counts.personalSaved = true; counts.acousticSummary += "; encrypted profile saved" }

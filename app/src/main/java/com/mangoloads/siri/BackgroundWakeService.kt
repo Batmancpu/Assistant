@@ -264,9 +264,13 @@ class BackgroundWakeService : Service() {
                             end("Microphone already in use by Friday", WakeTrialState.BUSY)
                             break
                         }
+                        if (!lease.receiptCurrent()) {
+                            end("Capture session authority expired", WakeTrialState.LOST)
+                            break
+                        }
                         lease.use {
                             stage = 2L
-                            val keepGoing = { !stop.get() && !yielded.get() && unlockedInteractive() }
+                            val keepGoing = { !stop.get() && !yielded.get() && lease.isCurrent() && unlockedInteractive() }
                             val wake = models.wake.installed()?.takeIf { models.wake.verifyWhile(it, keepGoing) }
                             if (!keepGoing()) { if (!unlockedInteractive()) suspendForScreen(); return@use }
                             val asr = models.asr.installed()?.takeIf { models.asr.verifyWhile(it, keepGoing) }
@@ -276,7 +280,7 @@ class BackgroundWakeService : Service() {
                             stage = 3L
                             if (!MicrophoneRecoveryPolicy.available(audio.mode == AudioManager.MODE_NORMAL, recordingCount())) requestYield(16L)
                             if (keyboardMic.remaining(SystemClock.elapsedRealtime()) > 0) requestYield(19L, deferStop = true)
-                            if (!stop.get() && !yielded.get()) listen(wake, asr, resuming)
+                            if (!stop.get() && !yielded.get() && lease.isCurrent()) listen(wake, asr, resuming, lease)
                         }
                     }
                 } finally {
@@ -326,7 +330,7 @@ class BackgroundWakeService : Service() {
         }
     }
 
-    private fun listen(wake: File, asr: File, resuming: Boolean) {
+    private fun listen(wake: File, asr: File, resuming: Boolean, lease: MicrophoneLease) {
         captureEnding.set(false)
         val init = SystemClock.elapsedRealtime()
         val detector = StreamingKeyword(wake, WakeCalibrationStore(this).threshold())
@@ -384,7 +388,7 @@ class BackgroundWakeService : Service() {
             var readinessConfirmed = false
             var heartbeat = SystemClock.elapsedRealtime()
             var traceHeartbeat = heartbeat
-            while (!stop.get() && !yielded.get() && !deadRecorder.get() && !discontinuity.get()) {
+            while (!stop.get() && !yielded.get() && lease.isCurrent() && !deadRecorder.get() && !discontinuity.get()) {
                 if (!unlockedInteractive()) { suspendForScreen(); break }
                 val frame = frames.poll(150, TimeUnit.MILLISECONDS) ?: continue
                 try {
@@ -434,7 +438,7 @@ class BackgroundWakeService : Service() {
                         if (stop.get() || yielded.get() || deadRecorder.get() || discontinuity.get()) break
                         if (result != null) report.previews++
                         val command = result?.command
-                        val requested = command != null && result != null && session != null && session == actionSession &&
+                        val requested = command != null && result != null && session != null && session == actionSession && lease.receiptCurrent() &&
                             !stop.get() && !yielded.get() && !deadRecorder.get() && !discontinuity.get() && unlockedInteractive() &&
                             audio.mode == AudioManager.MODE_NORMAL && frames.size <= 25 &&
                             checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&

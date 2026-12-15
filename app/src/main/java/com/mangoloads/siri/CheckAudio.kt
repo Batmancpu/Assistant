@@ -23,7 +23,8 @@ internal class CheckAudio(private val c: Context, private val live: () -> Boolea
             if (lease == null) Thread.sleep(40)
         }
         if (lease == null) { log("lease busy"); return }
-        lease.use {
+        lease.use { activeLease ->
+            if (!activeLease.receiptCurrent()) { log("session receipt expired"); return }
             log("leaseMs=${now()-start}")
             if (stage == 0) {
                 for ((name,vault) in listOf("speech" to files.asr, "wake" to files.wake)) {
@@ -73,7 +74,7 @@ internal class CheckAudio(private val c: Context, private val live: () -> Boolea
                         Thread.sleep(850)
                         guard()
                         log("sample=$i expected=$phrase")
-                        capture(phrase+hint,engine,detectors,personal,if(stage==1) 2800 else if(phrase.length>25) 6000 else 3900)
+                        capture(phrase+hint,engine,detectors,personal,activeLease,if(stage==1) 2800 else if(phrase.length>25) 6000 else 3900)
                     }
                 } finally { detectors.forEach { it.close() }; personal?.close() }
             }
@@ -81,7 +82,7 @@ internal class CheckAudio(private val c: Context, private val live: () -> Boolea
     }
 
     private fun capture(phrase: String, engine: StreamingSpeech?, detectors: List<StreamingKeyword>,
-                        personal: PersonalWakeDetector?, limit: Int) {
+                        personal: PersonalWakeDetector?, lease: MicrophoneLease, limit: Int) {
         val t = now()
         if(audio.mode!=AudioManager.MODE_NORMAL || audio.activeRecordingConfigurations.isNotEmpty()) {
             log("competing recorder or call"); return
@@ -114,7 +115,7 @@ internal class CheckAudio(private val c: Context, private val live: () -> Boolea
             val begin=now()
             log("micMs=${begin-t} hz=${r.sampleRate} route=${r.routedDevice?.type} bufferFrames=${r.bufferSizeInFrames}")
             prompt(if(phrase=="Stay quiet") phrase else "Speak now\n$phrase")
-            while(now()-begin<limit) {
+            while(now()-begin<limit && lease.isCurrent()) {
                 guard()
                 if(audio.mode!=AudioManager.MODE_NORMAL || r.activeRecordingConfiguration?.isClientSilenced==true ||
                     audio.activeRecordingConfigurations.size>1) { log("interrupted or silenced"); return }
@@ -159,6 +160,7 @@ internal class CheckAudio(private val c: Context, private val live: () -> Boolea
             r.release()
             buf.fill(0); frame.fill(0f)
         }
+        if (!lease.isCurrent()) return
         guard()
         if(detectors.isNotEmpty()) log("hitMs20_25_30=${hits.joinToString()} personalMs=$personalAt")
         if(engine!=null) {

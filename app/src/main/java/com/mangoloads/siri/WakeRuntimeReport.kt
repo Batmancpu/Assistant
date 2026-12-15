@@ -73,6 +73,43 @@ ${android.provider.Settings.Global.getInt(context.contentResolver, android.provi
             "Wake trial last event unavailable"
         }
     }
+
+    fun readSnapshot(): WakeRuntimeSnapshot? = try {
+        val lines = file.openRead().use { it.readNBytes(256).decodeToString().trim().split('\n') }
+        require(lines.size in setOf(6, 9, 11, 13, 14))
+        val recordedAt = lines[1].toLong()
+        val now = SystemClock.elapsedRealtime()
+        val validTime = recordedAt in 0..now
+        val boot = android.provider.Settings.Global.getInt(context.contentResolver, android.provider.Settings.Global.BOOT_COUNT, -1)
+        val bootMatches = lines.size != 14 || lines.last().toInt() == boot
+        WakeRuntimeSnapshot(
+            state = WakeTrialState.valueOf(lines[0]),
+            ageMillis = if (validTime) now - recordedAt else -1L,
+            bootMatches = bootMatches
+        )
+    } catch (_: Exception) { null }
+}
+
+internal data class WakeRuntimeSnapshot(val state: WakeTrialState, val ageMillis: Long, val bootMatches: Boolean)
+
+internal enum class WakeReadinessStatus { READY, PREPARING, WAITING_FOR_MICROPHONE, PROCESSING, PAUSED, UNAVAILABLE, STALE }
+
+/** Only a fresh service report plus a live service can support a ready indication. */
+internal object WakeReadiness {
+    fun status(snapshot: WakeRuntimeSnapshot?, serviceRunning: Boolean): WakeReadinessStatus {
+        if (!serviceRunning) return WakeReadinessStatus.UNAVAILABLE
+        snapshot ?: return WakeReadinessStatus.STALE
+        if (!snapshot.bootMatches || snapshot.ageMillis !in 0..65_000L) return WakeReadinessStatus.STALE
+        return when (snapshot.state) {
+            WakeTrialState.LISTENING -> WakeReadinessStatus.READY
+            WakeTrialState.PREPARING, WakeTrialState.RECOVERING -> WakeReadinessStatus.PREPARING
+            WakeTrialState.BUSY -> WakeReadinessStatus.WAITING_FOR_MICROPHONE
+            WakeTrialState.LIMITED -> WakeReadinessStatus.PAUSED
+            WakeTrialState.DETECTED, WakeTrialState.PREVIEW, WakeTrialState.ACTION_REQUESTED,
+            WakeTrialState.REJECTED -> WakeReadinessStatus.PROCESSING
+            WakeTrialState.LOST, WakeTrialState.STOPPED -> WakeReadinessStatus.UNAVAILABLE
+        }
+    }
 }
 
 internal enum class WakeTrialState(val label: String) {

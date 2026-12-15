@@ -11,7 +11,7 @@ import java.security.MessageDigest
 
 internal class SystemCheck(private val a: Activity, private val registry: PermissionRegistry,
     private val allow: (FridayCapability)->Unit, private val blocked: ()->Boolean,
-    private val enableWake: ()->Unit, private val listen: ()->Unit) {
+    private val enableWake: ()->Boolean, private val listen: ()->Unit) {
     private val store=a.getSharedPreferences("check-v1", Context.MODE_PRIVATE)
     private val prefs=a.getSharedPreferences("friday-controls",Context.MODE_PRIVATE)
     private val power=FridayPower(a)
@@ -128,11 +128,16 @@ internal class SystemCheck(private val a: Activity, private val registry: Permis
             }
             7 -> {
                 label("Enable wake and direct controls, then play a movie. Say “Hey Friday, pause” then “Hey Friday, play”. Return here. Direct controls stay enabled until switched off.")
+                label(WakeRuntimeReport(a).readSummary())
                 permission(FridayCapability.MICROPHONE)
                 permission(FridayCapability.NOTIFICATIONS)
                 permission(FridayCapability.MEDIA)
                 permission(FridayCapability.ASSISTANT)
-                button("Enable hands-free listening") { enableWake(); note("Start requested. Check the Friday notification for readiness."); record("wakeRequested") }
+                button("Enable hands-free listening") {
+                    val accepted = enableWake()
+                    note(if (accepted) "Start requested. Waiting for confirmed microphone readiness." else "Wake did not start. Read the current status above and fix the listed requirement.")
+                    record("wakeStartRequested=${accepted.bit()}")
+                }
                 val expanded=prefs.getBoolean("expanded-wake-direct",false) && prefs.getBoolean("direct-local-timers",true)
                 button(if(expanded) "Disable direct device controls" else "Enable direct timers, brightness and device controls") {
                     val editor=prefs.edit().putBoolean("expanded-wake-direct",!expanded)

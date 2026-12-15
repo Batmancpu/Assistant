@@ -378,10 +378,10 @@ class BackgroundWakeService : Service() {
             if (recordingCount() > 1) { requestYield(16L); return }
             if (resuming) report.micResumes++
             lastEvent = "Awaiting wake phrase"
-            report.write(WakeTrialState.LISTENING)
-            publish("Listening for Hey Friday")
+            // Stay in PREPARING until the capture reader has supplied a real frame.
             reader = Thread({ capture(mic) }, "friday-wake-capture").also { it.start() }
             var streamOrigin = -1L
+            var readinessConfirmed = false
             var heartbeat = SystemClock.elapsedRealtime()
             var traceHeartbeat = heartbeat
             while (!stop.get() && !yielded.get() && !deadRecorder.get() && !discontinuity.get()) {
@@ -395,6 +395,12 @@ class BackgroundWakeService : Service() {
                         break
                     }
                     countFrame(frame)
+                    if (!readinessConfirmed) {
+                        readinessConfirmed = true
+                        lastEvent = "Awaiting wake phrase"
+                        report.write(WakeTrialState.LISTENING)
+                        publish("Listening for Hey Friday")
+                    }
                     history.append(frame.data)
                     val now = SystemClock.elapsedRealtime()
                     if (warmSpeech != null && now - speechLastUsed >= 30_000L) { warmSpeech?.close(); warmSpeech = null }
@@ -446,6 +452,7 @@ class BackgroundWakeService : Service() {
                     personal?.reset()
                     history = PcmRing(WakeCaptureWindow.SAMPLES)
                     streamOrigin = -1L
+                    report.write(WakeTrialState.LISTENING)
                     publish("Listening for Hey Friday")
                 } finally {
                     frame.data.fill(0f)

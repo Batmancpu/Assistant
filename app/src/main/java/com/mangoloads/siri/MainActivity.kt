@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 26224)
+Total output lines: 1816
+
 package com.mangoloads.siri
 
 import android.Manifest
@@ -21,6 +24,8 @@ import android.media.AudioRecordingConfiguration
 import android.media.MediaRecorder
 import android.os.Bundle
 import android.os.Debug
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.widget.*
 import java.io.File
@@ -117,6 +122,8 @@ open class MainActivity : Activity() {
             requestedPermissionCode = null
             requestedPermissions = emptySet()
             permissionInFlight = false
+            wakeStatusPoll?.let(wakeStatusHandler::removeCallbacks)
+            wakeStatusPoll = null
             checkPanel.interrupt()
             modelWorkCancelled = true
             feedback.close()
@@ -133,6 +140,8 @@ open class MainActivity : Activity() {
         { importing || workerActive || acousticCalibration.active() || !canUseFriday() }, { startBackgroundTrial() }, { start() }) }
     private var token: SessionToken? = null
     private var report = "No benchmark completed"
+    private val wakeStatusHandler by lazy { Handler(Looper.getMainLooper()) }
+    private var wakeStatusPoll: Runnable? = null
     private fun permitted() = permissions.runtime(Manifest.permission.RECORD_AUDIO) == AccessState.GRANTED
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -730,379 +739,7 @@ open class MainActivity : Activity() {
                 panel.addView(permissionStatus)
                 FridayCapability.entries.forEach { capability ->
                     val action = Button(this).apply {
-                        text = capability.title + if (capability.optional) " (optional)" else ""
-                        setOnClickListener { openCapability(capability) }
-                    }
-                    styleAction(action)
-                    panel.addView(action)
-                }
-                // Existing role/alert/connected-control buttons are superseded by the live registry.
-            } else items.forEach { styleAction(it); panel.addView(it) }
-            homePanel.addView(panel)
-        }
-        homePanel.addView(Button(this).apply {
-            text = "Review guided setup"
-            styleAction(this)
-            setOnClickListener { setupPrefs.edit().putInt("step", 0).putBoolean("welcome-seen", false).apply(); renderSetup() }
-        })
-        layout.addView(homePanel)
-        diagnosticsButton?.let { styleAction(it); layout.addView(it) }
-        renderSetup()
-    }
-
-    private var nextAssistantRoute = 0
-
-    private fun assistantRoleHeld() = permissions.assistantRoleHeld()
-
-    private fun assistantSelected() = permissions.assistantActive()
-
-    private fun trustedSystemIntent(intent: Intent): Intent? {
-        val info = packageManager.resolveActivity(intent,
-            PackageManager.MATCH_DEFAULT_ONLY or PackageManager.MATCH_SYSTEM_ONLY)?.activityInfo ?: return null
-        val flags = info.applicationInfo.flags
-        if ((flags and (android.content.pm.ApplicationInfo.FLAG_SYSTEM or android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) == 0 ||
-            !info.exported || info.packageName == "android") return null
-        return Intent(intent).setComponent(android.content.ComponentName(info.packageName, info.name))
-    }
-
-    private fun requestAssistantRole() {
-        if (!canUseFriday()) return
-        if (assistantSelected()) {
-            nextAssistantRoute = 0
-            status.text = "Friday is your active assistant"
-            renderSetup()
-            return
-        }
-        val routes: List<() -> Intent?> = listOf(
-            { val roles = getSystemService(RoleManager::class.java)
-              if (roles?.isRoleAvailable(RoleManager.ROLE_ASSISTANT) == true)
-                  roles.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT) else null },
-            { Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS) },
-            { Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS) }
-        )
-        while (nextAssistantRoute < routes.size) {
-            val index = nextAssistantRoute++
-            try {
-                val intent = routes[index]() ?: continue
-                val resolved = trustedSystemIntent(intent) ?: continue
-                FridayTrace.event(this, TraceSource.SETUP, TraceEvent.ROLE_ROUTE, index.toLong())
-                startActivityForResult(resolved, 301)
-                return
-            } catch (_: RuntimeException) { /* Try the next public route. */ }
-        }
-        nextAssistantRoute = 0
-        status.text = "Open Android Settings → Apps → Default apps → Digital assistant app, choose Friday, then return."
-        android.app.AlertDialog.Builder(this).setTitle("Choose your assistant")
-            .setMessage(status.text).setPositiveButton("OK", null).show()
-    }
-
-    private fun openSystemSettings(action: String, packageSpecific: Boolean = false) {
-        if (!canUseFriday()) return
-        try {
-            val intent = Intent(action)
-            if (packageSpecific) intent.data = Uri.parse("package:$packageName")
-            val resolved = trustedSystemIntent(intent) ?: throw android.content.ActivityNotFoundException()
-            startActivity(resolved)
-        } catch (_: RuntimeException) { status.text = "This settings screen is unavailable on this device." }
-    }
-
-    private fun mediaAccessGranted() = permissions.snapshot().granted(FridayCapability.MEDIA)
-
-    private fun showAlertPermissions() {
-        val snapshot = permissions.snapshot()
-        when {
-            !snapshot.granted(FridayCapability.NOTIFICATIONS) -> openCapability(FridayCapability.NOTIFICATIONS)
-            !snapshot.granted(FridayCapability.EXACT_ALARMS) -> openCapability(FridayCapability.EXACT_ALARMS)
-            else -> status.text = "Timer and reminder alert permissions are already allowed"
-        }
-    }
-
-    private fun openCapability(capability: FridayCapability) {
-        if (!canUseFriday()) return
-        val snapshot = permissions.snapshot()
-        if (snapshot.granted(capability)) {
-            status.text = "${capability.title} already allowed"
-            renderSetup()
-            return
-        }
-        when (capability) {
-            FridayCapability.MICROPHONE -> requestFor(109, Manifest.permission.RECORD_AUDIO)
-            FridayCapability.ASSISTANT -> requestAssistantRole()
-            FridayCapability.NOTIFICATIONS -> {
-                if (permissions.runtime(Manifest.permission.POST_NOTIFICATIONS) == AccessState.GRANTED) {
-                    try {
-                        val intent = Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)
-                        startActivity(trustedSystemIntent(intent) ?: throw android.content.ActivityNotFoundException())
-                    } catch (_: RuntimeException) {
-                        openSystemSettings(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true)
-                    }
-                } else requestFor(109, Manifest.permission.POST_NOTIFICATIONS)
-            }
-            FridayCapability.EXACT_ALARMS -> openSystemSettings(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, true)
-            FridayCapability.WRITE_SETTINGS -> openSystemSettings(android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS, true)
-            FridayCapability.MEDIA -> openMediaAccess()
-        }
-    }
-
-    private fun openMediaAccess() {
-        if (!canUseFriday()) return
-        if (mediaAccessGranted()) { status.text = "Media access already granted"; renderSetup(); return }
-        try {
-            val intent = Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
-                .putExtra(android.provider.Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
-                    android.content.ComponentName(this, FridayMediaSessionAccess::class.java).flattenToString())
-            startActivity(trustedSystemIntent(intent) ?: throw android.content.ActivityNotFoundException())
-        } catch (_: RuntimeException) { openSystemSettings(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) }
-    }
-
-    private fun renderSetup() {
-        if (!::setupPanel.isInitialized || !::setupPrimary.isInitialized || !::homePanel.isInitialized) return
-        var step = setupStep
-        // Advance granted permissions only from live system state, never from an assumed result.
-        val snapshot = permissions.snapshot()
-        if (::permissionStatus.isInitialized) permissionStatus.text = snapshot.summary() +
-            "\nPermissions do not guarantee that a command is supported or that the microphone is available."
-        step = SetupFlow.advance(step, snapshot.completedSetupSteps() + setOfNotNull(
-            0.takeIf { readyAsr() != null && readyWake() != null },
-            4.takeIf { setupTrainingFinished || setupPrefs.getBoolean("training-completed", false) }
-        ))
-        if (step != setupStep) setupPrefs.edit().putInt("step", step).apply()
-        if (!setupPrefs.getBoolean("welcome-seen", false)) {
-            setupPanel.visibility = View.VISIBLE
-            homePanel.visibility = View.GONE
-            setupProgress.progress = 0
-            setupTitle.text = "Welcome to Friday"
-            setupDetail.text = "Your private, offline assistant. Audio stays on your phone; no account or internet access is required. Set up the microphone and teach Friday your wake phrase, then enable only the device controls you want."
-            setupPrimary.text = "Continue"
-            setupPrimary.isEnabled = !workerActive
-            setupSkip.visibility = View.GONE
-            setupPrimary.setOnClickListener {
-                if (canUseFriday()) { setupPrefs.edit().putBoolean("welcome-seen", true).apply(); renderSetup() }
-            }
-            return
-        }
-        setupPanel.visibility = if (step < 9) View.VISIBLE else View.GONE
-        homePanel.visibility = if (step >= 9) View.VISIBLE else View.GONE
-        setupProgress.progress = step
-        if (step >= 9) return
-        setupSkip.visibility = if (step == 0) View.GONE else View.VISIBLE
-        setupSkip.text = if (step == 8) "Finish setup" else "Not now"
-        setupSkip.setOnClickListener { if (canUseFriday()) nextSetup() }
-        setupPrimary.isEnabled = !importing && !workerActive
-        val title: String
-        val body: String
-        val action: String
-        val run: () -> Unit
-        when (step) {
-            0 -> {
-                title = "Prepare offline models"
-                val asrMissing = readyAsr() == null
-                body = if (bootstrapAvailable) "Friday verifies the included speech models. Existing models are kept."
-                    else if (asrMissing) "Choose the compatible speech model ZIP from the project's recovery release. Do not extract it."
-                    else "Choose the compatible Hey Friday wake model ZIP. Existing speech model is kept."
-                action = if (importing) "Preparing…" else if (bootstrapAvailable) "Prepare models" else if (asrMissing) "Choose speech model ZIP" else "Choose wake model ZIP"
-                run = {
-                    if (bootstrapAvailable) provisionBundledModels()
-                    else if (asrMissing) pickedPack?.let { importModel(it) } ?: choosePack(201)
-                    else pickedWakePack?.let { importModel(it, wake = true) } ?: choosePack(202)
-                }
-            }
-            1 -> { title = "Allow microphone"; body = "Friday needs the microphone to hear your commands and train Hey Friday. Audio stays on this device."; action = "Allow microphone"; run = { openCapability(FridayCapability.MICROPHONE) } }
-            2 -> { title = "Default assistant"; body = "Choose Friday as your digital assistant. If the Android screen does not offer a choice, return here and try the next supported settings route."; action = "Choose Friday"; run = { requestAssistantRole() } }
-            3 -> { title = "Enable notifications"; body = "Notifications show background wake status and deliver timer and reminder alerts."; action = "Allow notifications"; run = { openCapability(FridayCapability.NOTIFICATIONS) } }
-            4 -> { title = "Teach Hey Friday"; body = "Tap Start once. Say each phrase when Ready appears, with a short pause between phrases. You can see what the speech model heard. 20 practice and 10 validation trials calibrate wake sensitivity and test your personal pronunciation. A passing profile is encrypted locally; no raw audio or transcript is saved."; action = "Start voice training"; run = { beginVoiceTraining() } }
-            5 -> { title = "Accurate timer alerts"; body = "Allow exact alarms if you want precise timer and reminder alerts. You can skip this."; action = "Open alarm permissions"; run = { openSystemSettings(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, true) } }
-            6 -> { title = "Device settings controls"; body = "Optional: allow Friday to change supported settings such as brightness and rotation."; action = "Allow system settings changes"; run = { openSystemSettings(android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS, true) } }
-            7 -> { title = "Media controls"; body = "Optional: Android notification-listener access is needed for supported media-session controls. Friday does not inspect notification text. Already granted access is detected automatically."; action = "Open media access"; setupSkip.text = "Continue"; run = { openMediaAccess() } }
-            else -> { title = "Ready to try Friday"; body = "Test hands-free timers and brightness while your phone is awake and unlocked. Say “Hey Friday, set a timer for five minutes” or “Hey Friday, increase the brightness.” Other supported commands are routed to review, and outgoing communication still needs confirmation."; action = "Enable hands-free trial"; run = { startBackgroundTrial() } }
-        }
-        setupTitle.text = "Step ${step + 1} of 9 · $title"
-        setupDetail.text = body
-        setupPrimary.text = action
-        setupPrimary.setOnClickListener { if (canUseFriday()) run() }
-    }
-
-    private fun startBackgroundTrial(showStatus: Boolean = true) {
-        FridayTrace.event(this, TraceSource.WAKE, TraceEvent.START)
-        if (!canUseFriday() || !power.enabled || importing || workerActive || thermallyLimited || acousticCalibration.active()) {
-            FridayTrace.event(this, TraceSource.WAKE, TraceEvent.START_BLOCKED, canUseFriday().bit(), power.enabled.bit(), thermallyLimited.bit(), (workerActive || importing).bit(), permitted().bit()); return
-        }
-        if (readyAsr() == null || readyWake() == null) { status.text = "Offline models are not ready"; return }
-        val permissions = arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
-            .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-        if (permissions.isNotEmpty()) { requestFor(106, *permissions.toTypedArray()); return }
-        if (getSystemService(android.app.NotificationManager::class.java)?.areNotificationsEnabled() != true) {
-            status.text = "Enable Friday notifications for background wake"; return
-        }
-        if (showStatus && !WakeLifecycle.setWanted(this, true)) { status.text = "Could not save wake preference"; return }
-        if (WakeLifecycle.resume(this)) {
-            if (showStatus) status.text = "Awake-only wake listening enabled. Screen-off stops capture. Personal commands follow your confirmation settings."
-        } else if (showStatus) status.text = "Wake listening could not start — retry while unlocked"
-    }
-
-    private fun beginVoiceTraining(liveCheck: Boolean = false) {
-        if (!canUseFriday() || !power.enabled || workerActive || importing || thermallyLimited) return
-        if (readyWake() == null) { status.text = "Wake model not ready"; return }
-        if (!permitted()) { requestFor(if (liveCheck) 111 else 108, Manifest.permission.RECORD_AUDIO); return }
-        hideConfirmation()
-        FridayTrace.event(this, TraceSource.TRAINING, TraceEvent.STOP_REQUEST)
-        HandsFreeTrial.revoke(this)
-        stopService(Intent(this, BackgroundWakeService::class.java))
-        acousticCalibration.begin(liveCheck)
-    }
-
-    private fun requestFor(code: Int, vararg permissions: String) {
-        if (!canUseFriday() || permissionInFlight || permissions.isEmpty()) return
-        val missing = permissions.filter { this.permissions.runtime(it) != AccessState.GRANTED }
-        if (missing.isEmpty()) {
-            pendingPermissionAction = code; pendingPermissionAt = SystemClock.elapsedRealtime(); resumePermissionAction(); return
-        }
-        if (missing.any { this.permissions.runtime(it) == AccessState.SETTINGS_REQUIRED }) {
-            android.app.AlertDialog.Builder(this).setTitle("Permission needed")
-                .setMessage("Android may no longer show the permission prompt. Open Friday’s app permissions to enable the feature, then return to setup.")
-                .setPositiveButton("Open app settings") { _, _ -> openSystemSettings(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true) }
-                .setNegativeButton("Not now", null).show()
-            return
-        }
-        permissionInFlight = true
-        requestedPermissionCode = code
-        requestedPermissions = missing.toSet()
-        pendingPermissionAction = 0
-        pendingPermissionAt = 0L
-        missing.forEach { setupPrefs.edit().putBoolean("asked-" + it, true).apply() }
-        FridayTrace.event(this, TraceSource.SETUP, TraceEvent.PERMISSION_REQUEST, code.toLong(), missing.size.toLong())
-        try { requestPermissions(missing.toTypedArray(), code) }
-        catch (_: RuntimeException) {
-            permissionInFlight = false; requestedPermissionCode = null; requestedPermissions = emptySet()
-            status.text = "Permission request unavailable"
-        }
-    }
-
-    @Deprecated("Platform Activity callback")
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        val expected = requestedPermissionCode == requestCode && requestedPermissions.isNotEmpty() &&
-            permissions.toSet() == requestedPermissions
-        checkPanel.refresh()
-        permissionInFlight = false
-        requestedPermissionCode = null
-        requestedPermissions = emptySet()
-        val granted = expected && grantResults.size == permissions.size &&
-            permissions.all { this.permissions.runtime(it) == AccessState.GRANTED }
-        FridayTrace.event(this, TraceSource.SETUP, TraceEvent.PERMISSION_RETURN, requestCode.toLong(), expected.bit(), granted.bit())
-        pendingPermissionAction = if (granted) requestCode else 0
-        pendingPermissionAt = if (granted) SystemClock.elapsedRealtime() else 0L
-        if (!expected) { if (canUseFriday()) renderSetup(); return }
-        if (canUseFriday()) {
-            status.text = if (granted) "Permission granted" else "Permission not granted. Retry or open Android app permissions."
-            renderSetup()
-            resumePermissionAction()
-        } else if (!granted) roleNotice = "Permission not granted. Retry from setup."
-    }
-
-    private fun resumePermissionAction() {
-        if (!canUseFriday() || permissionInFlight) return
-        val action = if (SetupFlow.fresh(pendingPermissionAction, pendingPermissionAt, SystemClock.elapsedRealtime())) pendingPermissionAction else 0
-        pendingPermissionAction = 0
-        pendingPermissionAt = 0L
-        when (action) {
-            106 -> startBackgroundTrial()
-            108 -> beginVoiceTraining()
-            110 -> if (permitted()) start()
-            111 -> if (permitted()) beginVoiceTraining(liveCheck = true)
-            112 -> if (permitted()) practiceButton.performClick()
-        }
-        renderSetup()
-    }
-
-    private val buildVersion: String
-        get() = packageManager.getPackageInfo(packageName, 0).let { "${it.versionName} (${it.longVersionCode})" }
-
-    private fun renderAccess() {
-        val show = canUseFriday()
-        content.visibility = if (show) View.VISIBLE else View.GONE
-        about.visibility = View.GONE
-        if (show) {
-            bootstrapStatus?.let { status.text = it }
-            roleNotice?.let { status.text = it; roleNotice = null }
-            renderModel()
-            resumePermissionAction()
-        }
-    }
-
-    @Deprecated("Platform Activity callback")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if(requestCode==6501) { if(resultCode==RESULT_OK) checkPanel.save(data?.data); return }
-        if (requestCode == PracticeTransfer.EXPORT || requestCode == PracticeTransfer.IMPORT) {
-            practiceTransfer.selected(requestCode, resultCode, data?.data)
-            return
-        }
-        if (requestCode == CommunicationFlow.REQUEST_CONTACT) {
-            communications.receive(resultCode, data)
-            return
-        }
-        if (requestCode == 301) {
-            FridayTrace.event(this, TraceSource.SETUP, TraceEvent.ROLE_RETURN, assistantRoleHeld().bit(), assistantSelected().bit())
-            roleNotice = when {
-                assistantSelected() -> { nextAssistantRoute = 0; "Friday is your active assistant" }
-                assistantRoleHeld() -> "Assistant role granted, but Friday’s voice service is not active. Try the next settings route."
-                else -> "Assistant not selected. Try the next supported settings route."
-            }
-            if (canUseFriday()) { status.text = roleNotice; roleNotice = null; renderSetup() }
-            return
-        }
-        if (resultCode != RESULT_OK) return
-        val selected = data?.data?.takeIf { it.scheme == "content" }
-        when (requestCode) {
-            201 -> pickedPack = selected
-            202 -> pickedWakePack = selected
-        }
-        if (canUseFriday() && selected != null && !importing && !workerActive && power.enabled && !thermallyLimited) {
-            when (requestCode) {
-                201 -> if (readyAsr() == null) { importModel(selected); return }
-                202 -> if (readyWake() == null) { importModel(selected, wake = true); return }
-            }
-        }
-        if (canUseFriday()) renderModel()
-    }
-
-    private fun choosePack(requestCode: Int) {
-        val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
-        try {
-            startActivityForResult(picker, requestCode)
-        } catch (_: android.content.ActivityNotFoundException) {
-            status.text = "Android file picker unavailable"
-        }
-    }
-
-    private fun renderModel() {
-        val enabled = power.enabled && !thermallyLimited
-        powerButton.text = if (power.enabled) "Turn Friday off" else "Allow manual listening"
-        val ready = readyAsr() != null
-        modelButton.visibility = if (ready) View.GONE else View.VISIBLE
-        modelButton.isEnabled = enabled && !importing
-        modelButton.text = when {
-            importing -> "Preparing offline models…"
-            bootstrapAvailable -> "Retry offline model setup"
-            pickedPack != null -> "Install selected model pack"
-            else -> "Choose offline model pack"
-        }
-        wakeButton.visibility = if (ready) View.VISIBLE else View.GONE
-        wakeButton.isEnabled = enabled && !importing && !workerActive
-        wakeButton.text = when {
-            readyWake() != null -> "Live ${WakeConfig.PHRASE} check"
-            bootstrapAvailable -> "Retry offline wake model setup"
-            pickedWakePack != null -> "Install selected wake pack"
-            else -> "Choose offline wake pack"
-        }
-        enrollmentButton.visibility = if (ready && readyWake() != null) View.VISIBLE else View.GONE
-        enrollmentButton.isEnabled = enabled && !workerActive && !importing
-        enrollmentButton.text = "Train Hey Friday"
-        practiceButton.isEnabled = enabled && ready && !workerActive && !importing
-        cameraActivation.setAvailable(enabled && ready && !importing && !workerActive)
-        if (!workerActive) button.isEnabled = enabled && ready && !importing
+                        text = capability.title + if (capability.option…6224 tokens truncated…y && !importing
         renderSetup()
     }
 
@@ -1252,7 +889,11 @@ open class MainActivity : Activity() {
     }
 
     private fun powerChanged() {
-        if (!power.enabled) suspendCapture(if (workerActive) "Off · releasing microphone and models" else "Off")
+        if (!power.enabled) {
+            wakeStatusPoll?.let(wakeStatusHandler::removeCallbacks)
+            wakeStatusPoll = null
+            suspendCapture(if (workerActive) "Off · releasing microphone and models" else "Off")
+        }
         if (canUseFriday()) renderModel()
     }
 
@@ -1262,6 +903,8 @@ open class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        wakeStatusPoll?.let(wakeStatusHandler::removeCallbacks)
+        wakeStatusPoll = null
         checkPanel.close()
         FridayTrace.event(this, TraceSource.APP, TraceEvent.DESTROY)
         unregisterReceiver(screenOffReceiver)

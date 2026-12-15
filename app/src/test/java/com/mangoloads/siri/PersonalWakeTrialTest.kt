@@ -79,4 +79,24 @@ class PersonalWakeTrialTest {
             assertTrue(trial.summary().contains("foreground gate not passed"))
         }
     }
+
+    @Test fun versionedProfileMigrationFailsClosedWithoutChangingCandidateBytes() {
+        val positive = phrase(listOf(400, 850, 1500, 2600))
+        PersonalWakeTrial().use { trial ->
+            repeat(15) { trial.observe(it, positive) }
+            repeat(5) { trial.observe(20 + it, positive) }
+            repeat(5) { trial.observe(25 + it, phrase(listOf(2600, 1500, 850, 400))) }
+            val profile = trial.validatedProfile()!!
+            profile.use {
+                val encoded = it.encode()
+                val unknownVersion = encoded.copyOf().also { bytes -> bytes[3] = 2 }
+                try { PersonalWakeProfile.decode(unknownVersion); fail("unknown profile version must fail closed") }
+                catch (_: IllegalArgumentException) { }
+                assertTrue(it.matches(positive))
+                assertEquals(1, java.nio.ByteBuffer.wrap(encoded).int)
+                encoded.fill(0)
+                unknownVersion.fill(0)
+            }
+        }
+    }
 }

@@ -344,9 +344,14 @@ internal class AcousticCalibrationPanel(
                                 if (!work.cancelled.get() && activeLease.isCurrent()) {
                                     val profile = personal.validatedProfile()
                                     if (profile != null) profile.use {
-                                        try { PersonalWakeStore(activity).save(it); counts.personalSaved = true; counts.acousticSummary += "; encrypted profile saved" }
-                                        catch (_: Exception) { counts.acousticSummary += "; profile could not be saved" }
-                                    } else counts.acousticSummary += "; previous profile retained"
+                                        try {
+                                            PersonalWakeStore(activity).save(it) { work.cancelled.get() || !activeLease.isCurrent() }
+                                            counts.personalSaved = true
+                                            counts.acousticSummary += "; personal profile saved and verified"
+                                        } catch (_: Exception) {
+                                            counts.acousticSummary += "; profile save failed or was cancelled; previous profile retained"
+                                        }
+                                    } else counts.acousticSummary += "; comparison inconclusive or failed; previous profile retained"
                                 }
                             }
                             break

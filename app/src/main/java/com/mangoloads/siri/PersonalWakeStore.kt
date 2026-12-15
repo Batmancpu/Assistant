@@ -24,7 +24,12 @@ internal class PersonalWakeStore(context: Context) {
         try { PersonalWakeProfile.decode(plain) } finally { plain.fill(0) }
     } catch (_: Exception) { null }
 
-    fun save(profile: PersonalWakeProfile) {
+    /**
+     * Replace the current profile only after the candidate is validated, encrypted and written.
+     * [cancelled] is checked immediately before AtomicFile commits; failWrite restores the prior
+     * file if the user cancels while bytes are being staged.
+     */
+    fun save(profile: PersonalWakeProfile, cancelled: () -> Boolean = { false }) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key(true))
         cipher.updateAAD(AAD)
@@ -32,9 +37,15 @@ internal class PersonalWakeStore(context: Context) {
         val plain = profile.encode()
         val data = try { cipher.iv + cipher.doFinal(plain) } finally { plain.fill(0) }
         val stream = file.startWrite()
-        try { stream.write(data); file.finishWrite(stream) }
-        catch (e: Exception) { file.failWrite(stream); throw e }
-        check(load()?.use { true } == true)
+        try {
+            stream.write(data)
+            check(!cancelled()) { "Profile save cancelled before commit" }
+            file.finishWrite(stream)
+        } catch (e: Exception) {
+            file.failWrite(stream)
+            throw e
+        } finally { data.fill(0) }
+        check(load()?.use { true } == true) { "Saved profile did not validate" }
     }
 
     fun reset() {

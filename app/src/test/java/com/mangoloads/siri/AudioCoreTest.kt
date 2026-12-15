@@ -40,6 +40,22 @@ class AudioCoreTest {
         val t2 = g.activate()!!; g.capturing(t2); g.finalizing(t2)
         g.disable(); assertNull(g.finish(t2, "open files")); assertNull(g.activate())
     }
+
+    @Test fun hardOffOrLockAfterFinalReceiptPreventsLateActionConsumption() {
+        for (interrupt in listOf<(AudioGate) -> Unit>(
+            { it.disable(StopReason.USER_DISABLED) },
+            { it.suspend(StopReason.LIFECYCLE) }
+        )) {
+            val gate = AudioGate(); gate.enable(true)
+            val token = gate.activate()!!
+            assertTrue(gate.capturing(token)); assertTrue(gate.finalizing(token))
+            val command = NativeCommandParser.parse("set a timer for five minutes")!!
+            val receipt = gate.finish(token, "set a timer for five minutes", command)!!
+            interrupt(gate)
+            assertNull(gate.finish(token, "set a timer for five minutes", command))
+            assertFalse(gate.consumeDirect(receipt))
+        }
+    }
     @Test fun wakeAndSuspensionRequireExplicitResume() {
         val g = AudioGate(); g.enable(true); assertTrue(g.listen())
         val t = g.activate()!!; assertTrue(g.capturing(t))

@@ -28,6 +28,7 @@ internal class CommunicationFlow(
     private var selected: Pair<CommunicationChannel, Uri>? = null
     private var dialog: AlertDialog? = null
     private var voiceMonitor: VoiceCancelMonitor? = null
+    @Volatile private var activeVoiceReview: PendingCommunication? = null
 
     fun pick(channel: CommunicationChannel) {
         if (!allowed()) return
@@ -125,7 +126,11 @@ internal class CommunicationFlow(
                 if (confirmed == null) report("Communication review expired") else handoff(confirmed)
             }.create()
         review.setOnCancelListener { confirmation.cancel() }
-        review.setOnDismissListener { stopVoiceMonitor() }
+        review.setOnDismissListener {
+            if (activeVoiceReview === pending) activeVoiceReview = null
+            stopVoiceMonitor()
+        }
+        activeVoiceReview = pending
         show(review)
         review.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(
             if ((activity.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
@@ -141,7 +146,7 @@ internal class CommunicationFlow(
         if (voiceEnabled && activity.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
             android.content.pm.PackageManager.PERMISSION_GRANTED) {
             val monitor = VoiceCancelMonitor(activity, cancelModel) {
-                dialog === review && review.isShowing && allowed() &&
+                activeVoiceReview === pending && allowed() &&
                     confirmation.isCurrent(pending, SystemClock.elapsedRealtime())
             }
             voiceMonitor = monitor
@@ -219,6 +224,7 @@ internal class CommunicationFlow(
 
     fun pause() {
         stopVoiceMonitor()
+        activeVoiceReview = null
         confirmation.cancel()
         dialog?.dismiss()
         dialog = null

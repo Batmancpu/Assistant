@@ -20,6 +20,12 @@ class SetupFlowTest {
         assertEquals(9, SetupFlow.advance(100, emptySet()))
     }
 
+    @Test fun manualCommandNeedsOnlySpeechModelAndMicrophone() {
+        assertTrue(SetupFlow.manualCommandReady(speechModelReady = true, microphoneGranted = true))
+        assertFalse(SetupFlow.manualCommandReady(speechModelReady = false, microphoneGranted = true))
+        assertFalse(SetupFlow.manualCommandReady(speechModelReady = true, microphoneGranted = false))
+    }
+
     @Test fun staleOrUnknownPermissionContinuationCannotStartCapture() {
         assertTrue(SetupFlow.fresh(108, 100, 150))
         assertFalse(SetupFlow.fresh(108, 100, 90_101))

@@ -48,6 +48,7 @@ open class MainActivity : Activity() {
     private lateinit var setupDetail: TextView
     private lateinit var setupPrimary: Button
     private lateinit var setupSkip: Button
+    private lateinit var setupManual: Button
     private lateinit var setupProgress: ProgressBar
     private var pendingPermissionAction = 0
     private var pendingPermissionAt = 0L
@@ -676,6 +677,7 @@ open class MainActivity : Activity() {
         setupDetail = TextView(this).apply { textSize = 16f; setTextColor(0xff415269.toInt()); setPadding(0, dp(12), 0, dp(18)) }
         setupPanel.addView(setupDetail)
         setupPrimary = Button(this); styleAction(setupPrimary, true); setupPanel.addView(setupPrimary)
+        setupManual = Button(this); styleAction(setupManual); setupPanel.addView(setupManual)
         setupSkip = Button(this); styleAction(setupSkip); setupPanel.addView(setupSkip)
         if (javaClass == MainActivity::class.java) layout.addView(Button(this).apply {
             text = "Run Friday system check"
@@ -870,7 +872,7 @@ open class MainActivity : Activity() {
         if (::permissionStatus.isInitialized) permissionStatus.text = snapshot.summary() +
             "\nPermissions do not guarantee that a command is supported or that the microphone is available."
         step = SetupFlow.advance(step, snapshot.completedSetupSteps() + setOfNotNull(
-            0.takeIf { readyAsr() != null && readyWake() != null },
+            0.takeIf { readyAsr() != null },
             4.takeIf { setupTrainingFinished || setupPrefs.getBoolean("training-completed", false) }
         ))
         if (step != setupStep) setupPrefs.edit().putInt("step", step).apply()
@@ -883,6 +885,7 @@ open class MainActivity : Activity() {
             setupPrimary.text = "Continue"
             setupPrimary.isEnabled = !workerActive
             setupSkip.visibility = View.GONE
+            setupManual.visibility = View.GONE
             setupPrimary.setOnClickListener {
                 if (canUseFriday()) { setupPrefs.edit().putBoolean("welcome-seen", true).apply(); renderSetup() }
             }
@@ -892,6 +895,25 @@ open class MainActivity : Activity() {
         homePanel.visibility = if (step >= 9) View.VISIBLE else View.GONE
         setupProgress.progress = step
         if (step >= 9) return
+        setupManual.visibility = if (readyAsr() != null && step in 1..8) View.VISIBLE else View.GONE
+        setupManual.text = when {
+            !power.enabled -> "Turn on Friday & try a command"
+            !permitted() -> "Allow microphone & try a command"
+            else -> "Try a manual command now"
+        }
+        setupManual.isEnabled = !importing && !workerActive
+        setupManual.setOnClickListener {
+            val speechReady = readyAsr() != null
+            if (!canUseFriday() || !speechReady) return@setOnClickListener
+            if (!power.enabled) power.setEnabled(true)
+            if (!SetupFlow.manualCommandReady(speechReady, permitted())) {
+                requestFor(110, Manifest.permission.RECORD_AUDIO)
+                return@setOnClickListener
+            }
+            setupPrefs.edit().putInt("step", 9).apply()
+            renderSetup()
+            start()
+        }
         setupSkip.visibility = if (step == 0) View.GONE else View.VISIBLE
         setupSkip.text = if (step == 8) "Finish setup" else "Not now"
         setupSkip.setOnClickListener { if (canUseFriday()) nextSetup() }
@@ -1058,7 +1080,11 @@ open class MainActivity : Activity() {
         when (action) {
             106 -> startBackgroundTrial()
             108 -> beginVoiceTraining()
-            110 -> if (permitted()) start()
+            110 -> if (permitted()) {
+                setupPrefs.edit().putInt("step", 9).apply()
+                renderSetup()
+                start()
+            }
             111 -> if (permitted()) beginVoiceTraining(liveCheck = true)
             112 -> if (permitted()) practiceButton.performClick()
         }

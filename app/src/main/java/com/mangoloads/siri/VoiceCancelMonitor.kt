@@ -79,21 +79,23 @@ internal class VoiceCancelMonitor(private val activity: Activity, private val mo
                 recorder.set(mic)
                 val shorts = ShortArray(320)
                 val samples = FloatArray(320)
+                val reads = PcmReadPolicy(shorts.size)
                 try {
                     if (mic.state != AudioRecord.STATE_INITIALIZED || stopped.get()) return
                     mic.startRecording()
                     if (mic.recordingState != AudioRecord.RECORDSTATE_RECORDING) return
                     onReady()
                     val deadline = SystemClock.elapsedRealtime() + 8_000
-                    var offset = 0
                     var quiet = 0
                     while (SystemClock.elapsedRealtime() < deadline && eligible(audio, lease.isCurrent())) {
                         if (mic.activeRecordingConfiguration?.isClientSilenced == true) break
-                        val count = mic.read(shorts, offset, shorts.size - offset, AudioRecord.READ_BLOCKING)
-                        if (count <= 0) break
-                        offset += count
-                        if (offset < shorts.size) continue
-                        offset = 0
+                        val count = mic.read(shorts, reads.filled, shorts.size - reads.filled, AudioRecord.READ_NON_BLOCKING)
+                        when (reads.accept(count)) {
+                            PcmReadPolicy.Result.MORE -> continue
+                            PcmReadPolicy.Result.WAIT -> { Thread.sleep(8); continue }
+                            PcmReadPolicy.Result.DEAD, PcmReadPolicy.Result.STALLED, PcmReadPolicy.Result.ERROR -> break
+                            PcmReadPolicy.Result.FRAME -> Unit
+                        }
                         for (i in shorts.indices) samples[i] = shorts[i] / 32768f
                         engine.accept(samples)
                         quiet = if (samples.maxOf { abs(it) } < 0.012f) quiet + 20 else 0

@@ -55,13 +55,14 @@ internal class MicrophoneLease private constructor(
     private val closed = AtomicBoolean(false)
 
     override fun close() {
+        if (!closed.compareAndSet(false, true)) return
         try {
-            if (receiptCurrent()) {
+            if (lock.isValid && currentRecord() == receipt &&
+                Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1) == receipt.bootCount) {
                 file.setLength(0L)
                 file.fd.sync()
             }
         } finally {
-            closed.set(true)
             try { lock.release() } finally { file.close() }
         }
     }

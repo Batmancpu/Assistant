@@ -486,21 +486,26 @@ open class MainActivity : Activity() {
                     if (command is NativeCommand.ReminderDraft) {
                         reminders.review(command)
                     } else if (command is NativeCommand.Device) {
-                        val outcome = hardware.request(command)
-                        status.text = outcome
-                        showCard(CardPhase.RESULT, outcome, dismiss = true)
+                        val receipt = hardware.request(command)
+                        status.text = receipt.detail
+                        showCard(when (receipt.state) {
+                            DeviceActionState.VERIFIED -> CardPhase.RESULT
+                            DeviceActionState.REQUESTED -> CardPhase.REQUESTED
+                            DeviceActionState.REJECTED, DeviceActionState.UNAVAILABLE, DeviceActionState.UNCERTAIN -> CardPhase.ERROR
+                        }, receipt.detail, dismiss = true)
                     } else if (command is NativeCommand.Timer || command is NativeCommand.TimerEdit) {
                         val outcome = if (command is NativeCommand.Timer) timers.create(command.seconds)
                             else timers.apply(command as NativeCommand.TimerEdit)
-                        status.text = outcome
-                        showCard(CardPhase.RESULT, outcome, dismiss = true)
+                        status.text = outcome.detail
+                        showCard(if (outcome.state == TimerMutationState.UPDATED) CardPhase.RESULT else CardPhase.ERROR,
+                            outcome.detail, dismiss = true)
                     } else if (command is NativeCommand.Communication) {
                         communications.pick(command.channel)
                     } else {
                         val outcome = controls.request(command)
-                        status.text = outcome
-                        showCard(if (outcome == "Handoff requested") CardPhase.REQUESTED else CardPhase.ERROR,
-                            if (outcome == "Handoff requested") command.label else outcome, dismiss = true)
+                        status.text = outcome.detail
+                        showCard(if (outcome.state == HandoffState.STARTED) CardPhase.REQUESTED else CardPhase.ERROR,
+                            if (outcome.state == HandoffState.STARTED) command.label else outcome.detail, dismiss = true)
                     }
                 }
             }
@@ -1420,8 +1425,8 @@ open class MainActivity : Activity() {
                         is NativeCommand.Communication -> communications.pick(command.channel)
                         else -> {
                             val outcome = controls.request(command)
-                            status.text = outcome
-                            showCard(if (outcome == "Handoff requested") CardPhase.REQUESTED else CardPhase.ERROR, outcome, true)
+                            status.text = outcome.detail
+                            showCard(if (outcome.state == HandoffState.STARTED) CardPhase.REQUESTED else CardPhase.ERROR, outcome.detail, true)
                         }
                     }
                 }
@@ -1926,8 +1931,9 @@ open class MainActivity : Activity() {
                                         // Manual push-to-talk and exact complete allowlisted settings grammar.
                                         if (canUseFriday() && power.enabled && gate.current(t)) {
                                             val handoff = controls.request(instruction)
-                                            showCard(if (handoff == "Handoff requested") CardPhase.REQUESTED else CardPhase.ERROR, handoff, dismiss = true)
-                                            userOutcome = handoff
+                                            showCard(if (handoff.state == HandoffState.STARTED) CardPhase.REQUESTED else CardPhase.ERROR,
+                                                if (handoff.state == HandoffState.STARTED) instruction.label else handoff.detail, dismiss = true)
+                                            userOutcome = handoff.detail
                                         }
                                     } else if (practice == null && !wakeTest && result != null && instruction != null) {
                                         showCard(CardPhase.CONFIRMATION, "")

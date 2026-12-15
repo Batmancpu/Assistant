@@ -228,8 +228,8 @@ internal class SystemCheck(private val a: Activity, private val registry: Permis
                 val id=java.util.UUID.randomUUID().toString()
                 val timers=TimerStore(a)
                 if(!registry.snapshot().granted(FridayCapability.EXACT_ALARMS) || !registry.snapshot().granted(FridayCapability.NOTIFICATIONS)) "Allow precise alerts and notifications"
-                else if(!timers.create(id,60000L)) "Scheduling failed"
-                else if(timers.change(id,TimerChange.CANCEL,0)) "Scheduled and cancelled" else "Cancel failed · check timers"
+                else if(timers.create(id,60000L).state != TimerMutationState.UPDATED) "Scheduling failed or uncertain · check timers before retrying"
+                else if(timers.change(id,TimerChange.CANCEL,0).state == TimerMutationState.UPDATED) "Scheduled and cancelled" else "Cancel failed or uncertain · check timers"
             }
             is NativeCommand.Device -> {
                 val m=requireNotNull(a.getSystemService(AudioManager::class.java))
@@ -238,21 +238,21 @@ internal class SystemCheck(private val a: Activity, private val registry: Permis
                 val old=Settings.System.getInt(a.contentResolver,brightness,-1)
                 val vol=m.getStreamVolume(stream)
                 val outcome=HardwareActions(a).request(cmd)
-                record("request=$phrase ms=${now()-t} result=$outcome")
+                record("request=$phrase ms=${now()-t} state=${outcome.state} result=${outcome.detail}")
                 when {
-                    outcome=="Setting updated" && old in 0..255 && Settings.System.getInt(a.contentResolver,brightness,-1)==
+                    outcome.state==DeviceActionState.VERIFIED && old in 0..255 && Settings.System.getInt(a.contentResolver,brightness,-1)==
                         (((old*100+127)/255+10).coerceIn(10,100)*255/100) -> {
                         val restored=Settings.System.putInt(a.contentResolver,brightness,old) && Settings.System.getInt(a.contentResolver,brightness,-1)==old
-                        "$outcome · restored=$restored"
+                        "${outcome.detail} · restored=$restored"
                     }
-                    outcome.startsWith("Media volume ") && outcome.substringAfter("Media volume ").substringBefore(" ").toIntOrNull()==m.getStreamVolume(stream) -> {
+                    outcome.state==DeviceActionState.VERIFIED && outcome.observedValue==m.getStreamVolume(stream) -> {
                         m.setStreamVolume(stream,vol,0)
-                        "$outcome · restored=${m.getStreamVolume(stream)==vol}"
+                        "${outcome.detail} · restored=${m.getStreamVolume(stream)==vol}"
                     }
-                    else -> outcome
+                    else -> outcome.detail
                 }
             }
-            else -> NativeControls(a).request(cmd)
+            else -> NativeControls(a).request(cmd).detail
         }
         record("action=$phrase result=$result ms=${now()-t}")
         note("$result · ${now()-t} ms")

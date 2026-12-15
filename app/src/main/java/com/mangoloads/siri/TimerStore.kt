@@ -26,17 +26,26 @@ internal class TimerStore(private val context: Context) {
 
     fun read(): List<FridayTimer> = synchronized(lock) { load() }
 
-    fun create(id: String, millis: Long): Boolean = edit { TimerLedger.create(it, id, millis, clock()) }
+    fun create(id: String, millis: Long): TimerMutationReceipt =
+        edit("Timer started", id) { TimerLedger.create(it, id, millis, clock()) }
 
-    fun change(id: String, action: TimerChange, amount: Long): Boolean =
-        edit { TimerLedger.change(it, id, action, amount, clock()) }
+    fun change(id: String, action: TimerChange, amount: Long): TimerMutationReceipt =
+        edit("Timer updated", id) { TimerLedger.change(it, id, action, amount, clock()) }
 
-    private fun edit(transform: (List<FridayTimer>) -> List<FridayTimer>?): Boolean = synchronized(lock) {
-        val existing = load()
-        val next = transform(existing) ?: return false
-        save(next)
-        schedule(next)
-        true
+    private fun edit(label: String, id: String, transform: (List<FridayTimer>) -> List<FridayTimer>?): TimerMutationReceipt = synchronized(lock) {
+        val existing = try { load() } catch (_: Exception) {
+            return TimerMutationReceipt(TimerMutationState.UNCERTAIN, "Stored timer state is unreadable; inspect timers before retrying")
+        }
+        val next = transform(existing) ?: return TimerMutationReceipt(TimerMutationState.REJECTED, "Timer change was not applied")
+        try { save(next) } catch (_: Exception) {
+            return TimerMutationReceipt(TimerMutationState.UNCERTAIN, "Timer save could not be verified; check timers before retrying")
+        }
+        try {
+            schedule(next)
+            TimerMutationReceipt(TimerMutationState.UPDATED, label, id)
+        } catch (_: Exception) {
+            TimerMutationReceipt(TimerMutationState.UNCERTAIN, "Timer was stored, but alert scheduling is uncertain; check timers before retrying", id)
+        }
     }
 
     fun reconcile() = synchronized(lock) {
@@ -92,7 +101,7 @@ internal class TimerStore(private val context: Context) {
     }
 
     private fun schedule(timers: List<FridayTimer>) {
-        val manager = context.getSystemService(AlarmManager::class.java) ?: return
+        val manager = context.getSystemService(AlarmManager::class.java) ?: error("Alarm service unavailable")
         val alarm = PendingIntent.getBroadcast(context, 30, Intent(context, FridayTimerReceiver::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val now = clock()

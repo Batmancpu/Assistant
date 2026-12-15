@@ -21,7 +21,8 @@ internal object WakeBackgroundExecutor {
         if (!allowed(c)) return DirectLocalActions.Result(HandsFreeTrial.Outcome.ACTION_REJECTED)
         val legacy = task.legacy()
         if (legacy != null) return DirectLocalActions.execute(c, legacy).also {
-            it.timerId?.let { id -> timerContext.select(id, android.os.SystemClock.elapsedRealtime()) }
+            if (it.outcome == HandsFreeTrial.Outcome.TIMER_STARTED)
+                it.timerId?.let { id -> timerContext.select(id, android.os.SystemClock.elapsedRealtime()) }
         }
         return try {
             when (val command = task.native()) {
@@ -32,23 +33,27 @@ internal object WakeBackgroundExecutor {
                     val selected = timerContext.resolve(now.elapsed)?.takeIf { id -> active.any { it.id == id } }
                         ?: active.singleOrNull()?.id
                         ?: return DirectLocalActions.Result(HandsFreeTrial.Outcome.ACTION_REJECTED, "Choose a timer in Friday first")
-                    if (!store.change(selected, command.action, command.seconds * 1000L))
-                        DirectLocalActions.Result(HandsFreeTrial.Outcome.ACTION_REJECTED, "Timer change unavailable")
-                    else {
+                    val mutation = store.change(selected, command.action, command.seconds * 1000L)
+                    if (mutation.state != TimerMutationState.UPDATED) {
+                        if (mutation.state == TimerMutationState.UNCERTAIN) timerContext.clear()
+                        DirectLocalActions.Result(
+                            if (mutation.state == TimerMutationState.UNCERTAIN) HandsFreeTrial.Outcome.ACTION_UNCERTAIN else HandsFreeTrial.Outcome.ACTION_REJECTED,
+                            mutation.detail)
+                    } else {
                         if (command.action == TimerChange.CANCEL) timerContext.clear() else timerContext.select(selected, now.elapsed)
                         DirectLocalActions.Result(HandsFreeTrial.Outcome.TIMER_UPDATED)
                     }
                 }
                 is NativeCommand.Device -> {
                     val target = hardware ?: HardwareActions(c.applicationContext).also { hardware = it }
-                    val result = target.request(command)
-                    val outcome = when {
-                        result == "Setting updated" || result == "Ringer mode updated" || result.startsWith("Media volume ") &&
-                            result.matches(Regex("Media volume [0-9]+ of [0-9]+")) -> HandsFreeTrial.Outcome.CONTROL_UPDATED
-                        result == "Flashlight change requested" || result == "Media request handed off" -> HandsFreeTrial.Outcome.CONTROL_REQUESTED
-                        else -> HandsFreeTrial.Outcome.ACTION_REJECTED
+                    val receipt = target.request(command)
+                    val outcome = when (receipt.state) {
+                        DeviceActionState.VERIFIED -> HandsFreeTrial.Outcome.CONTROL_UPDATED
+                        DeviceActionState.REQUESTED -> HandsFreeTrial.Outcome.CONTROL_REQUESTED
+                        DeviceActionState.REJECTED, DeviceActionState.UNAVAILABLE -> HandsFreeTrial.Outcome.ACTION_REJECTED
+                        DeviceActionState.UNCERTAIN -> HandsFreeTrial.Outcome.ACTION_UNCERTAIN
                     }
-                    DirectLocalActions.Result(outcome, result)
+                    DirectLocalActions.Result(outcome, receipt.detail)
                 }
                 is NativeCommand.Calculation -> DirectLocalActions.Result(HandsFreeTrial.Outcome.CALCULATED, command.result)
                 else -> DirectLocalActions.Result(HandsFreeTrial.Outcome.ACTION_REJECTED)

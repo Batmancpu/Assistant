@@ -12,7 +12,7 @@ import android.telecom.TelecomManager
 import java.util.Locale
 
 internal class NativeControls(private val activity: Activity) {
-    fun request(command: NativeCommand): String {
+    fun request(command: NativeCommand): CommandHandoffReceipt {
         val target = when (command) {
             is NativeCommand.Communication, is NativeCommand.Cancel, is NativeCommand.Calculation,
             is NativeCommand.Timer, is NativeCommand.TimerEdit, is NativeCommand.Device, is NativeCommand.ReminderDraft -> null
@@ -27,14 +27,16 @@ internal class NativeControls(private val activity: Activity) {
                 .putExtra(AlarmClock.EXTRA_HOUR, command.hour)
                 .putExtra(AlarmClock.EXTRA_MINUTES, command.minute)
                 .putExtra(AlarmClock.EXTRA_SKIP_UI, false)
-        } ?: return "App unavailable or ambiguous"
+        } ?: return CommandHandoffReceipt(HandoffState.UNAVAILABLE, "App unavailable or ambiguous")
         return try {
             activity.startActivity(target)
-            "Handoff requested"
+            CommandHandoffReceipt(HandoffState.STARTED, "Handoff requested")
         } catch (_: ActivityNotFoundException) {
-            "No installed app supports this handoff"
+            CommandHandoffReceipt(HandoffState.UNAVAILABLE, "No installed app supports this handoff")
         } catch (_: SecurityException) {
-            "Android denied this handoff"
+            CommandHandoffReceipt(HandoffState.DENIED, "Android denied this handoff")
+        } catch (_: RuntimeException) {
+            CommandHandoffReceipt(HandoffState.FAILED, "Android could not open the requested destination")
         }
     }
 

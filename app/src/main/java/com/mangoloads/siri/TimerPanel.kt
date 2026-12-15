@@ -26,21 +26,23 @@ internal class TimerPanel(private val activity: Activity, private val allowed: (
         }
     }
 
-    fun create(seconds: Int): String = safely {
-        if (!allowed()) return@safely "Unlock Friday to create a timer"
+    fun create(seconds: Int): TimerMutationReceipt = safely {
+        if (!allowed()) return@safely TimerMutationReceipt(TimerMutationState.REJECTED, "Unlock Friday to create a timer")
         val id = UUID.randomUUID().toString()
-        if (!store.create(id, seconds * 1000L)) return@safely "Timer limit reached"
-        selection.select(id, store.clock().elapsed)
-        "Timer started"
+        val receipt = store.create(id, seconds * 1000L)
+        if (receipt.state == TimerMutationState.UPDATED) selection.select(id, store.clock().elapsed)
+        receipt
     }
 
-    fun apply(change: NativeCommand.TimerEdit): String = safely {
-        if (!allowed()) return@safely "Unlock Friday to change a timer"
+    fun apply(change: NativeCommand.TimerEdit): TimerMutationReceipt = safely {
+        if (!allowed()) return@safely TimerMutationReceipt(TimerMutationState.REJECTED, "Unlock Friday to change a timer")
         val now = store.clock().elapsed
-        val id = selection.resolve(now) ?: return@safely "Select a timer first"
-        if (!store.change(id, change.action, change.seconds * 1000L)) return@safely "Timer change unavailable"
-        if (change.action == TimerChange.CANCEL) selection.clear() else selection.select(id, now)
-        "Timer updated"
+        val id = selection.resolve(now) ?: return@safely TimerMutationReceipt(TimerMutationState.REJECTED, "Select a timer first")
+        val receipt = store.change(id, change.action, change.seconds * 1000L)
+        if (receipt.state == TimerMutationState.UPDATED) {
+            if (change.action == TimerChange.CANCEL) selection.clear() else selection.select(id, now)
+        }
+        receipt
     }
 
     /** Select the timer created by the shared direct executor for contextual edits. */
@@ -127,9 +129,10 @@ internal class TimerPanel(private val activity: Activity, private val allowed: (
                     val minutes = input.text.toString().toIntOrNull()
                     if (minutes == null || minutes !in 1..1440) report("Enter between 1 and 1440 minutes")
                     else {
-                        report(if (id == null) create(minutes * 60) else safely {
-                            if (store.change(id, TimerChange.REPLACE, minutes * 60_000L)) "Timer updated" else "Timer unavailable"
-                        })
+                        val result = if (id == null) create(minutes * 60) else safely {
+                            store.change(id, TimerChange.REPLACE, minutes * 60_000L)
+                        }
+                        report(result.detail)
                         try { updateSnapshot(); refresh() } catch (_: Exception) { report("Stored timers unavailable") }
                     }
                 }
@@ -150,7 +153,7 @@ internal class TimerPanel(private val activity: Activity, private val allowed: (
                 else if (allowed()) {
                     val mode = modes.getOrNull(index)?.second ?: TimerChange.CANCEL
                     val amount = if (mode == TimerChange.ADD || mode == TimerChange.SUBTRACT) 60_000L else 0L
-                    report(safely { if (store.change(id, mode, amount)) "Timer updated" else "Timer no longer available" })
+                    report(safely { store.change(id, mode, amount) }.detail)
                     try { updateSnapshot(); refresh() } catch (_: Exception) { report("Stored timers unavailable") }
                 }
             }.setNegativeButton("Back", null).create().also {
@@ -159,5 +162,7 @@ internal class TimerPanel(private val activity: Activity, private val allowed: (
             }
     }
 
-    private fun safely(action: () -> String): String = try { action() } catch (_: Exception) { "Timer storage or scheduling unavailable" }
+    private fun safely(action: () -> TimerMutationReceipt): TimerMutationReceipt = try { action() } catch (_: Exception) {
+        TimerMutationReceipt(TimerMutationState.UNCERTAIN, "Timer storage or scheduling failed; check timers before retrying")
+    }
 }

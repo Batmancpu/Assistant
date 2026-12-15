@@ -42,20 +42,26 @@ internal object DirectLocalActions {
                 if (manager.getNotificationChannel("friday-timers")?.importance == NotificationManager.IMPORTANCE_NONE)
                     return Result(HandsFreeTrial.Outcome.TIMER_UNAVAILABLE, "Friday timer alerts are disabled")
                 val id = UUID.randomUUID().toString()
-                if (!TimerStore(context).create(id, command.value * 1000L))
-                    return Result(HandsFreeTrial.Outcome.TIMER_UNAVAILABLE, "Timer limit reached or timer unavailable")
+                val timer = TimerStore(context).create(id, command.value * 1000L)
+                if (timer.state != TimerMutationState.UPDATED) return Result(
+                    if (timer.state == TimerMutationState.UNCERTAIN) HandsFreeTrial.Outcome.ACTION_UNCERTAIN else HandsFreeTrial.Outcome.TIMER_UNAVAILABLE,
+                    timer.detail, timer.timerId)
                 if (!alarm.canScheduleExactAlarms())
-                    return Result(HandsFreeTrial.Outcome.ACTION_UNCERTAIN, "Timer stored; precise alert no longer authorized")
-                Result(HandsFreeTrial.Outcome.TIMER_STARTED, timerId = id)
+                    return Result(HandsFreeTrial.Outcome.ACTION_UNCERTAIN, "Timer stored; exact alert access changed. Check timers before retrying.", timer.timerId)
+                Result(HandsFreeTrial.Outcome.TIMER_STARTED, timerId = timer.timerId)
             } else {
                 val control = when (command.kind) {
                     "brightness_up" -> DeviceControl.BRIGHTNESS_UP
                     "brightness_down" -> DeviceControl.BRIGHTNESS_DOWN
                     else -> DeviceControl.BRIGHTNESS
                 }
-                val result = HardwareActions(context).request(NativeCommand.Device(control, command.value))
-                if (result == "Setting updated") Result(HandsFreeTrial.Outcome.SETTING_UPDATED)
-                else Result(HandsFreeTrial.Outcome.SETTING_UNAVAILABLE, result)
+                val receipt = HardwareActions(context).request(NativeCommand.Device(control, command.value))
+                when (receipt.state) {
+                    DeviceActionState.VERIFIED -> Result(HandsFreeTrial.Outcome.SETTING_UPDATED, receipt.detail)
+                    DeviceActionState.REQUESTED -> Result(HandsFreeTrial.Outcome.ACTION_UNCERTAIN, receipt.detail)
+                    DeviceActionState.REJECTED, DeviceActionState.UNAVAILABLE -> Result(HandsFreeTrial.Outcome.SETTING_UNAVAILABLE, receipt.detail)
+                    DeviceActionState.UNCERTAIN -> Result(HandsFreeTrial.Outcome.ACTION_UNCERTAIN, receipt.detail)
+                }
             }
         } catch (e: Exception) {
             FridayTrace.exception(context, TraceSource.ACTION, e, 1L)

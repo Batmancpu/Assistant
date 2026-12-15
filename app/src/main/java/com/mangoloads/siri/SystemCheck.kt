@@ -20,6 +20,7 @@ internal class SystemCheck(private val a: Activity, private val registry: Permis
     private lateinit var message: TextView
     private var last=""
     private var quick=false
+    private var keyboardEditor:EditText?=null
     @Volatile private var cancelled=false
     @Volatile var busy=false
         private set
@@ -71,8 +72,15 @@ internal class SystemCheck(private val a: Activity, private val registry: Permis
         beginRun(0,false)
         quick=false
         box=LinearLayout(a).apply { orientation=LinearLayout.VERTICAL }
+        // Build the transient editor before the dialog window is attached. This lets Android
+        // classify the dialog as IME-compatible on first display instead of a dead tap target.
+        if(step==8) render(preparing=true)
         dialog=AlertDialog.Builder(a).setTitle("Friday system check").setView(ScrollView(a).apply { addView(box) })
-            .setOnDismissListener { cancelled=true; dialog=null }.show()
+            .setOnDismissListener { keyboardEditor?.setText(""); keyboardEditor=null; cancelled=true; dialog=null }.show()
+        if(step==8) {
+            dialog?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            keyboardEditor?.let(::focusKeyboardCheck)
+        }
         record("opened")
         render()
     }
@@ -82,7 +90,7 @@ internal class SystemCheck(private val a: Activity, private val registry: Permis
         quick=true
         box=LinearLayout(a).apply { orientation=LinearLayout.VERTICAL }
         dialog=AlertDialog.Builder(a).setTitle("Friday · Quick check").setView(ScrollView(a).apply { addView(box) })
-            .setOnDismissListener { cancelled=true; quick=false; dialog=null }.show()
+            .setOnDismissListener { keyboardEditor?.setText(""); keyboardEditor=null; cancelled=true; quick=false; dialog=null }.show()
         record("quick opened")
         render()
     }
@@ -91,7 +99,27 @@ internal class SystemCheck(private val a: Activity, private val registry: Permis
     fun refresh() {
         if(dialog?.isShowing==true && !busy && WakeLifecycle.awake(a)) {
             record("resume running=${WakeLifecycle.running(a)} granted=${registry.snapshot().states}")
+            if(!quick && step==8 && keyboardEditor!=null) {
+                focusKeyboardCheck(requireNotNull(keyboardEditor))
+                return
+            }
             render()
+        }
+    }
+    private fun focusKeyboardCheck(editor:EditText) {
+        keyboardEditor=editor
+        editor.requestFocus()
+        dialog?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
+        editor.post {
+            if(dialog?.isShowing==true && !a.isDestroyed && WakeLifecycle.awake(a)) {
+                editor.requestFocus()
+                if(Build.VERSION.SDK_INT>=30) {
+                    dialog?.window?.decorView?.windowInsetsController?.show(android.view.WindowInsets.Type.ime())
+                } else {
+                    (a.getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager)
+                        ?.showSoftInput(editor,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+                }
+            }
         }
     }
     private fun advance(verdict:String) {
@@ -105,8 +133,13 @@ internal class SystemCheck(private val a: Activity, private val registry: Permis
         val state=registry.snapshot().states[cap]
         if(state!=AccessState.GRANTED) button("Allow ${cap.title} · ${state?.label}") { record("request=$cap"); allow(cap) }
     }
-    private fun render() {
-        if(dialog?.isShowing!=true) return
+    private fun render(preparing:Boolean=false) {
+        if(dialog?.isShowing!=true && !preparing) return
+        if(quick || step!=8) { keyboardEditor?.setText(""); keyboardEditor=null }
+        if(dialog?.isShowing==true) {
+            if(!quick && step==8) dialog?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            else dialog?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        }
         if(!quick && step==8) dialog?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         else dialog?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         box.removeAllViews()
@@ -202,11 +235,14 @@ internal class SystemCheck(private val a: Activity, private val registry: Permis
             }
             8 -> {
                 label("With wake enabled, tap below. Dictate “testing” with brrBoard, stop dictation, then try “Hey Friday”. Text here is discarded.")
-                box.addView(EditText(a).apply {
+                val editor=EditText(a).apply {
                     hint="Tap for keyboard"; isSaveEnabled=false
                     imeOptions=android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
                     importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-                })
+                    contentDescription="Transient keyboard microphone test. Text is discarded."
+                }
+                box.addView(editor)
+                focusKeyboardCheck(editor)
             }
             9 -> {
                 label("With wake enabled, lock for ten seconds. Check the mic indicator disappears. Unlock and try “Hey Friday”.")

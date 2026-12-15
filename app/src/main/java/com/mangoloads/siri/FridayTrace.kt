@@ -111,7 +111,12 @@ internal object FridayTrace {
         val app = context.applicationContext
         val clear = Runnable {
             val ok = try {
-                locked(app) { file -> android.util.AtomicFile(file).delete() }
+                locked(app) { file ->
+                    android.util.AtomicFile(file).delete()
+                    check(!file.exists() && !File(file.path + ".bak").exists()) {
+                        "diagnostic journal or recovery backup remains"
+                    }
+                }
                 dropped.set(0)
                 true
             } catch (_: Exception) { false }

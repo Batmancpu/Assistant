@@ -519,7 +519,9 @@ class BackgroundWakeService : Service() {
                     PcmReadPolicy.Result.FRAME -> Unit
                 }
                 if (!stop.get() && !captureEnding.get()) {
-                    val frame = Frame(sequence, FloatArray(pcm.size) { pcm[it] / 32768f })
+                    val converted = FloatArray(pcm.size)
+                    Pcm16FrameConverter.convert(pcm, converted)
+                    val frame = Frame(sequence, converted)
                     sequence += pcm.size
                     signal.observe(pcm)
                     val level = frame.data.maxOf { abs(it) }

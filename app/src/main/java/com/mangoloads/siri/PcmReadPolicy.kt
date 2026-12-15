@@ -35,6 +35,17 @@ internal class PcmReadPolicy(private val frameSize: Int = 320, private val maxEm
 /** Bounded, content-only handoff from the recorder thread to one decoder owner. */
 internal data class AudioPcmFrame(val firstSample: Long, val capturedAtNanos: Long, val samples: ShortArray)
 
+/** One PCM16 mono normalization path shared by capture, replay and diagnostics. */
+internal object Pcm16FrameConverter {
+    fun convert(source: ShortArray, destination: FloatArray) {
+        convert(source, 0, destination)
+    }
+    fun convert(source: ShortArray, offset: Int, destination: FloatArray) {
+        require(offset >= 0 && offset + destination.size <= source.size)
+        for (i in destination.indices) destination[i] = source[offset + i] / 32768f
+    }
+}
+
 internal class CaptureFrameQueue(private val capacity: Int = 40) {
     init { require(capacity > 0) }
     private val queue = ArrayBlockingQueue<AudioPcmFrame>(capacity)

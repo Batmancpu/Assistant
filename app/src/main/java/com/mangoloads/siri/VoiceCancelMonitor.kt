@@ -96,7 +96,7 @@ internal class VoiceCancelMonitor(private val activity: Activity, private val mo
                             PcmReadPolicy.Result.DEAD, PcmReadPolicy.Result.STALLED, PcmReadPolicy.Result.ERROR -> break
                             PcmReadPolicy.Result.FRAME -> Unit
                         }
-                        for (i in shorts.indices) samples[i] = shorts[i] / 32768f
+                        Pcm16FrameConverter.convert(shorts, samples)
                         engine.accept(samples)
                         quiet = if (samples.maxOf { abs(it) } < 0.012f) quiet + 20 else 0
                         if (quiet >= 180 && engine.endpoint()) {

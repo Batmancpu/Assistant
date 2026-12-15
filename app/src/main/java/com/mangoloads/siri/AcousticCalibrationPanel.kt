@@ -262,9 +262,9 @@ internal class AcousticCalibrationPanel(
                         var squares = 0.0
                         var framePeak = 0f
                         var frameClips = 0
+                        Pcm16FrameConverter.convert(pcm, frame)
                         for (i in pcm.indices) {
-                            val value = pcm[i] / 32768f
-                            frame[i] = value
+                            val value = frame[i]
                             squares += value * value
                             framePeak = maxOf(framePeak, abs(value))
                             if (abs(pcm[i].toInt()) >= 32760) frameClips++

@@ -35,7 +35,7 @@ internal object AcousticControl {
             pcm = input
             loaded = true
             for (offset in input.indices step frame.size) {
-                for (i in frame.indices) frame[i] = input[offset + i] / 32768f
+                Pcm16FrameConverter.convert(input, offset, frame)
                 speech?.accept(frame)
                 detectors.forEachIndexed { i, detector ->
                     if (hits and (1L shl i) == 0L && detector.accept(frame, offset.toLong()) != null)

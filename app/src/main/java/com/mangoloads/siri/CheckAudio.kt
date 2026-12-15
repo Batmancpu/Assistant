@@ -127,11 +127,11 @@ internal class CheckAudio(private val c: Context, private val live: () -> Boolea
                 used=0
                 signal.observe(buf)
                 val elapsed=now()-begin
+                Pcm16FrameConverter.convert(buf, frame)
                 for(j in buf.indices) {
                     val v=abs(buf[j].toInt())
                     peak=maxOf(peak,v)
                     if(v>650) lastLoud=elapsed
-                    frame[j]=buf[j]/32768f
                 }
                 val before=SystemClock.elapsedRealtimeNanos()
                 detectors.forEachIndexed { index,d ->

@@ -54,6 +54,22 @@ class PcmReadPolicyTest {
         assertTrue(queue.isEmpty())
     }
 
+    @Test fun captureAndReplayShareExactPcm16Normalization() {
+        val pcm = shortArrayOf(Short.MIN_VALUE, -16_384, -1, 0, 1, 16_384, Short.MAX_VALUE)
+        val expected = floatArrayOf(-1f, -0.5f, -1f / 32768f, 0f, 1f / 32768f, 0.5f, 32767f / 32768f)
+        val capture = FloatArray(pcm.size)
+        val replay = FloatArray(pcm.size)
+        val offsetFixture = ShortArray(pcm.size + 4) { 123 }
+        pcm.copyInto(offsetFixture, 2)
+        val offsetReplay = FloatArray(pcm.size)
+        Pcm16FrameConverter.convert(pcm, capture)
+        Pcm16FrameConverter.convert(pcm, replay)
+        Pcm16FrameConverter.convert(offsetFixture, 2, offsetReplay)
+        assertArrayEquals(expected, capture, 0f)
+        assertArrayEquals(capture, replay, 0f)
+        assertArrayEquals(capture, offsetReplay, 0f)
+    }
+
     @Test fun calibrationComparesWithInstalledThresholdAndCanReturnToBaseline() {
         val trial = WakeCalibration(0.20f)
         repeat(20) { trial.record(listOf(true, true, false), true) }

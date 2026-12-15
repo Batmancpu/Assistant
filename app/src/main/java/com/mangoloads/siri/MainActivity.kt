@@ -1716,8 +1716,8 @@ open class MainActivity : Activity() {
                     capturedFrame.samples.fill(0)
                     if (!gate.current(t)) break
                     var frameLevel = 0f
+                    Pcm16FrameConverter.convert(pcm, samples)
                     for (i in pcm.indices) {
-                        samples[i] = pcm[i] / 32768f
                         frameLevel = maxOf(frameLevel, kotlin.math.abs(samples[i]))
                         if (drill != null) {
                             val amplitude = kotlin.math.abs(pcm[i].toInt())

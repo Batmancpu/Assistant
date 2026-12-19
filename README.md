@@ -1,5 +1,7 @@
 # Friday
 
+**Development checkpoint** — Reliability First changes are under validation. The latest candidate passed automated checks, but physical acceptance remains pending. See [reliability status](docs/reliability/STATUS.md). The public release below remains v0.0.39.
+
 **Full installer refresh 0.0.39** · Install the latest signed release directly. Both models are included. Tap Run Friday system check, then copy or save the report. The older installer below remains the compatibility reference.
 
 <img src="branding/friday/friday_readme.png" width="128" alt="Friday glass sphere" />

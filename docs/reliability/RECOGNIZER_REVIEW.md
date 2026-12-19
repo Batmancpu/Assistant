@@ -18,7 +18,7 @@ negative false accepts. Vosk produced 58/64 exact targets, 1 rejection and
 any parsed command on a negative as a false accept. These figures are smoke
 tests of synthetic segments, not deployment accuracy. They reveal that the
 restricted grammar can discard negation or other words and produce a valid
-but wrong command. The optional Sherpa modified-beam run scored the same 17/64 exact targets, with 4 wrong positives and 0/32 false accepts, and took longer on this host. Keep Vosk out of automatic dispatch until the false-action
+but wrong command. The optional Sherpa modified-beam run scored the same 17/64 exact targets, with 4 wrong positives and 0/32 false accepts, and took longer on this host. An unrestricted Vosk run scored 32/64 exact, 27 rejections, 5 wrong positives and 0/32 negative false accepts. It required substantially more host decode time. Keep Vosk out of automatic dispatch until the false-action
 problem is resolved on independent audio. Do not select either engine as
 production-ready from these results.
 

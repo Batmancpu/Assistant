@@ -5,6 +5,15 @@ val release = Properties().apply {
     rootProject.file("release.properties").inputStream().use { load(it) }
 }
 
+val emulatorBuild = providers.gradleProperty("fridayEmulator").orNull == "true"
+if (emulatorBuild) {
+    gradle.taskGraph.whenReady {
+        check(allTasks.none { it.name.contains("release", ignoreCase = true) }) {
+            "Emulator ABI is restricted to debug tasks"
+        }
+    }
+}
+
 android {
     namespace = "com.mangoloads.siri"
     compileSdk = 35
@@ -14,7 +23,8 @@ android {
         targetSdk = 35
         versionCode = release.getProperty("VERSION_CODE").toInt()
         versionName = release.getProperty("VERSION_NAME")
-        ndk { abiFilters += "arm64-v8a" }
+        // CI emulator builds are debug-only and never enter the release path.
+        ndk { abiFilters += if (emulatorBuild) "x86_64" else "arm64-v8a" }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

@@ -18,7 +18,7 @@
 | R4 | Pending | Existing active-media block retained until stronger wake and rejection evidence. |
 | R5 | Partial | Timer queries, volume controls, media toggle and aliases added; explicit foreground activation can handle timer/brightness during playback. Device verification pending. |
 | R6 | Pending | Expansion gated on core device evidence. |
-| R7 | Partial | Pinned model input cache added. Run 50464979308 failed on a Kotlin context reference; repaired in a7a86ea, run 50465270796 passed in 169 s. Baseline 49528695381 took 154 s. Cache benefit requires a warm run. |
+| R7 | Partial | Pinned model input cache added. An x86_64 debug-only emulator smoke job and APK footprint reporting have been added for the next exact-source run. Run 50464979308 failed on a Kotlin context reference; repaired in a7a86ea, run 50465270796 passed in 169 s. Baseline 49528695381 took 154 s. Cache benefit requires a warm run. |
 | R8 | Device pending | No connected OPPO; real speech, media, battery, mic handoff and lock tests outstanding. |
 | R9 | Pending | Full bundle configured for candidate; RELEASE_READY remains 0. |
 | R10 | Pending | Final release verification and handoff outstanding. |
@@ -34,3 +34,5 @@ Verify the exact candidate workflow, compare licensed recognizers on identical a
 ## Verification checkpoint
 
 The 19-test local Kotlin subset passed with Android-independent stubs, including all 20 core intent text mappings. Android CI success applies to a7a86ea and predates the latest explicit foreground media change. The foreground media change and guided non-executing 24-prompt evaluation passed Actions 50466257746. Further changes add a bounded foreground-only core action policy and production-parser benchmark scoring. These require a new exact-source run. No signed candidate was published.
+
+The foreground core action policy has passed local Kotlin tests; the background active-media restriction remains in place. Emulator coverage is a smoke test of offline installation, same-build reinstall, restart and lock/unlock. It does not cover real microphones, ColorOS, a signed cross-version upgrade or battery.

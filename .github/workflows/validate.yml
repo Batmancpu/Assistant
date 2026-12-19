@@ -89,6 +89,8 @@ jobs:
         run: gradle --no-daemon :app:testDebugUnitTest :app:assembleRelease
       - name: Check package, permissions, components, native libraries and notices
         run: bash scripts/check-release-apk.sh app/build/outputs/apk/release/app-release-unsigned.apk
+      - name: Measure full APK footprint
+        run: python3 scripts/measure-apk.py app/build/outputs/apk/release/app-release-unsigned.apk
       - name: Sign release with permanent certificate
         # A main-branch checkpoint must never reach signing. Keep candidate
         # validation in the read-only job until the final release is ready.
@@ -145,15 +147,49 @@ jobs:
             build/release/RELEASE-NOTES.md
           if-no-files-found: error
           retention-days: 1
+      - name: Build x86_64 debug APK for emulator
+        run: gradle --no-daemon :app:assembleDebug -PfridayEmulator=true
+      - name: Stage emulator test APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-debug-${{ github.sha }}
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 1
       - name: Upload unit-test report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: test-report
           path: app/build/test-results/testDebugUnitTest/
+  emulator:
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: emulator-debug-${{ github.sha }}
+          path: build/emulator
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-friday-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Exercise offline install and lifecycle
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -noaudio -no-boot-anim -gpu swiftshader_indirect
+          script: bash scripts/check-emulator.sh build/emulator/app-debug.apk
+
   publish:
     if: github.ref == 'refs/heads/main' && needs.validate.outputs.release_ready == 'true'
-    needs: validate
+    needs: [validate, emulator]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

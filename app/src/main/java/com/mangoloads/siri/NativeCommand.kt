@@ -44,7 +44,7 @@ internal object NativeCommandParser {
     private val tens = listOf("twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety")
     private val timer = Regex("(?:set (?:a )?timer for|start (?:a )?timer for|timer for) ([a-z0-9 -]+) (second|minute|hour)s?")
     private val alarm = Regex("set an alarm for ([a-z0-9-]+)(?:[: ]([a-z0-9-]+))? (am|pm)")
-    private val launch = Regex("(?:open|launch) ([a-z0-9]+(?: [a-z0-9]+){0,4})")
+    private val launch = Regex("(?:open|launch|go to) ([a-z0-9]+(?: [a-z0-9]+){0,4})")
     private val reminder = Regex("remind me (today|tomorrow) at ([a-z0-9-]+)(?:[: ]([a-z0-9-]+))? (am|pm) to ([a-z0-9][a-z0-9 .'-]{0,79})")
     private val brightness = Regex("set brightness to ([a-z0-9 -]+) percent")
     private val relative = Regex("(increase|raise|decrease|lower|reduce|turn up|turn down) (?:the )?(?:media )?(volume|brightness)(?: by ([a-z0-9 -]+?)(?: percent| per cent| ?%))?")
@@ -75,7 +75,7 @@ internal object NativeCommandParser {
     fun normalize(raw: String): String {
         if (raw.length > 120) return ""
         return raw.lowercase(Locale.ROOT).trim().trimEnd('.', '!', '?').replace(Regex("\\s+"), " ")
-            .replaceFirst(polite, "").removeSuffix(" please").replaceFirst(Regex("^(?:take me to|go to) "), "open ")
+            .replaceFirst(polite, "").removeSuffix(" please").replaceFirst(Regex("^take me to "), "open ")
     }
 
     fun parse(raw: String): NativeCommand? = parseNormalized(normalize(raw))

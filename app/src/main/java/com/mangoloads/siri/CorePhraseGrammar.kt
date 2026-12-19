@@ -9,8 +9,8 @@ internal object CorePhraseGrammar {
     private val remind = Regex("^remind me in (.+)$")
     private val onTimer = Regex("^set (.+) on the timer$")
     private val durationPart = Regex("([a-z0-9 -]+?) (seconds?|secs?|minutes?|mins?|hours?|hrs?)(?: |$)")
-    private val absolute = Regex("^(?:set|increase|raise|change|turn)(?: the)? (?:screen )?brightness to (.+?)(?: percent| per cent| ?%)$")
-    private val volumeAbsolute = Regex("^(?:set|turn|change)(?: the)? (?:media )?volume (?:to )?(.+?)(?: percent| per cent| ?%)$")
+    private val absolute = Regex("^(?:(?:set|increase|raise|change|turn)(?: the)? )?(?:screen )?brightness (?:to|at) (.+?)(?: percent| per cent| ?%)$")
+    private val volumeAbsolute = Regex("^(?:(?:set|turn|change)(?: the)? )?(?:media )?volume (?:to |at )?(.+?)(?: percent| per cent| ?%)$")
     private val aliases = mapOf(
         "turn brightness all the way up" to DeviceControl.BRIGHTNESS,
         "maximum brightness" to DeviceControl.BRIGHTNESS, "full brightness" to DeviceControl.BRIGHTNESS,
@@ -21,6 +21,10 @@ internal object CorePhraseGrammar {
         "turn down brightness" to DeviceControl.BRIGHTNESS_DOWN, "turn down the brightness" to DeviceControl.BRIGHTNESS_DOWN,
         "turn up the volume" to DeviceControl.VOLUME_UP, "turn up volume" to DeviceControl.VOLUME_UP,
         "turn down the volume" to DeviceControl.VOLUME_DOWN, "turn down volume" to DeviceControl.VOLUME_DOWN,
+        "resume the music" to DeviceControl.MEDIA_PLAY, "resume the video" to DeviceControl.MEDIA_PLAY,
+        "pause the music" to DeviceControl.MEDIA_PAUSE, "skip to the next track" to DeviceControl.MEDIA_NEXT,
+        "go to the previous track" to DeviceControl.MEDIA_PREVIOUS,
+        "mute the volume" to DeviceControl.VOLUME_MUTE, "unmute the volume" to DeviceControl.VOLUME_UNMUTE,
         "mute audio" to DeviceControl.VOLUME_MUTE, "mute media" to DeviceControl.VOLUME_MUTE,
         "unmute audio" to DeviceControl.VOLUME_UNMUTE, "unmute media" to DeviceControl.VOLUME_UNMUTE,
         "louder" to DeviceControl.LOUDER, "quieter" to DeviceControl.QUIETER,
@@ -38,9 +42,10 @@ internal object CorePhraseGrammar {
         if (text.length > 120 || text.isBlank()) return null
         aliases[text]?.let { return NativeCommand.Device(it, if (it == DeviceControl.BRIGHTNESS) 100 else 0) }
         when (text) {
-            "how much time is left", "how long until the timer ends", "check my timer", "check timers" ->
+            "how much time is left", "how long until the timer ends", "check my timer", "check timers",
+            "what is the time left on the timer", "how much time is left on my timer" ->
                 return NativeCommand.TimerQuery
-            "cancel my timer", "stop my timer", "stop the timer", "cancel the timer" ->
+            "cancel my timer", "stop my timer", "stop the timer", "cancel the timer", "stop timer" ->
                 return NativeCommand.TimerEdit(TimerChange.CANCEL)
             "turn volume to half", "volume half" -> return NativeCommand.Device(DeviceControl.VOLUME_SET, 50)
             "set brightness to maximum" -> return NativeCommand.Device(DeviceControl.BRIGHTNESS, 100)

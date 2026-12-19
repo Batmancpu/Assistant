@@ -1,3 +1,7 @@
+## Reliability First workflow follow-up — 19 Dec 2026
+
+Candidate a296928 adds a one-use foreground core-action allowlist and parser scoring. A follow-up adds debug-only x86_64 emulator smoke testing, APK byte accounting and a further unrestricted Vosk comparison. The latter scored 32/64 exact, 5 wrong positives and 0/32 false accepts on synthetic audio. See docs/reliability/STATUS.md and RECOGNIZER_REVIEW.md. Emulator and latest Android verification remain pending. Background media authorization and production publication remain gated.
+
 ## Reliability First foreground and benchmark checkpoint — 19 Dec 2026
 
 Actions 50466257746 passed for source 52ca2f7. Follow-up adds a one-use stable-final foreground allowlist for core controls, keeping communication and background authorization separate. The synthetic production-parser benchmark found Sherpa 17/64 exact, 4 wrong positive and 0/32 false accepts. Modified beam search produced the same results with greater host compute. Vosk grammar produced 58/64 exact, 5 wrong positive and 3/32 false accepts; it is not selected for automatic dispatch. See docs/reliability/RECOGNIZER_REVIEW.md. Local Kotlin subset passed 19 tests; Android verification for this follow-up remains pending. No signed release was published.

@@ -18,8 +18,10 @@ internal data class WakeBackgroundTask(val kind: String, val value: Int, val arg
             "relative" -> DeviceControl.entries.firstOrNull { it.name == argument && it in setOf(
                 DeviceControl.VOLUME_UP, DeviceControl.VOLUME_DOWN, DeviceControl.BRIGHTNESS_UP, DeviceControl.BRIGHTNESS_DOWN
             ) && value in 1..100 }?.let { NativeCommand.Device(it, value) }
+            "timer_query" -> if (value == 0 && argument.isEmpty()) NativeCommand.TimerQuery else null
+            "volume_set" -> if (argument.isEmpty() && value in 0..100) NativeCommand.Device(DeviceControl.VOLUME_SET, value) else null
             "device" -> DeviceControl.entries.firstOrNull { it.name == argument && it !in setOf(
-                DeviceControl.BRIGHTNESS, DeviceControl.BRIGHTNESS_UP, DeviceControl.BRIGHTNESS_DOWN
+                DeviceControl.BRIGHTNESS, DeviceControl.BRIGHTNESS_UP, DeviceControl.BRIGHTNESS_DOWN, DeviceControl.VOLUME_SET
             ) }?.takeIf { value == 0 }?.let { NativeCommand.Device(it) }
             "timer_edit" -> TimerChange.entries.firstOrNull { it.name == argument }?.takeIf {
                 if (it in setOf(TimerChange.PAUSE, TimerChange.RESUME, TimerChange.CANCEL)) value == 0 else value in 1..3600
@@ -56,7 +58,9 @@ internal data class WakeBackgroundTask(val kind: String, val value: Int, val arg
         fun from(command: NativeCommand): WakeBackgroundTask? {
             WakeTrialCommand.from(command)?.let { return WakeBackgroundTask(it.kind, it.value) }
             return when (command) {
-                is NativeCommand.Device -> WakeBackgroundTask(if (command.amount == 0) "device" else "relative", command.amount, command.control.name)
+                is NativeCommand.Device -> if (command.control == DeviceControl.VOLUME_SET)
+                    WakeBackgroundTask("volume_set", command.amount) else WakeBackgroundTask(if (command.amount == 0) "device" else "relative", command.amount, command.control.name)
+                NativeCommand.TimerQuery -> WakeBackgroundTask("timer_query", 0)
                 is NativeCommand.TimerEdit -> WakeBackgroundTask("timer_edit", command.seconds, command.action.name)
                 is NativeCommand.Launch -> WakeBackgroundTask("launch", 0, command.app)
                 is NativeCommand.OpenSettings -> WakeBackgroundTask("settings", 0, command.destination.name)

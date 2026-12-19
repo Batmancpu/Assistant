@@ -26,6 +26,16 @@ internal class TimerStore(private val context: Context) {
 
     fun read(): List<FridayTimer> = synchronized(lock) { load() }
 
+    /** A read-only snapshot. No scheduling or mutation occurs during a query. */
+    fun summary(): String = synchronized(lock) {
+        val now = clock()
+        val active = load().filter { it.paused || it.remaining(now) > 0 }
+        if (active.isEmpty()) "No active timers" else active.joinToString(" · ") {
+            val seconds = (it.remaining(now) + 999) / 1000
+            "$seconds seconds" + if (it.paused) " paused" else " left"
+        }
+    }
+
     fun create(id: String, millis: Long): TimerMutationReceipt =
         edit("Timer started", id) { TimerLedger.create(it, id, millis, clock()) }
 

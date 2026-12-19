@@ -12,7 +12,8 @@ import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 
 enum class DeviceControl(val label: String) {
-    MEDIA_PLAY("Resume media"), MEDIA_PAUSE("Pause media"), MEDIA_NEXT("Next track"), MEDIA_PREVIOUS("Previous track"),
+    MEDIA_TOGGLE("Toggle media"), MEDIA_PLAY("Resume media"), MEDIA_PAUSE("Pause media"), MEDIA_NEXT("Next track"), MEDIA_PREVIOUS("Previous track"),
+    VOLUME_SET("Set media volume"), VOLUME_MUTE("Mute media"), VOLUME_UNMUTE("Unmute media"),
     VOLUME_UP("Raise media volume"), VOLUME_DOWN("Lower media volume"), LOUDER("Raise selected audio"), QUIETER("Lower selected audio"), BRIGHTNESS("Set brightness"),
     BRIGHTNESS_UP("Increase brightness"), BRIGHTNESS_DOWN("Decrease brightness"),
     TORCH_ON("Turn on flashlight"), TORCH_OFF("Turn off flashlight"),
@@ -29,8 +30,10 @@ internal class HardwareActions(private val activity: Context) {
 
     fun request(command: NativeCommand.Device): DeviceActionReceipt = try {
         when (command.control) {
-            DeviceControl.MEDIA_PLAY, DeviceControl.MEDIA_PAUSE, DeviceControl.MEDIA_NEXT,
+            DeviceControl.MEDIA_TOGGLE, DeviceControl.MEDIA_PLAY, DeviceControl.MEDIA_PAUSE, DeviceControl.MEDIA_NEXT,
             DeviceControl.MEDIA_PREVIOUS -> media(command.control)
+            DeviceControl.VOLUME_SET -> setVolume(command.amount)
+            DeviceControl.VOLUME_MUTE, DeviceControl.VOLUME_UNMUTE -> mute(command.control == DeviceControl.VOLUME_MUTE)
             DeviceControl.VOLUME_UP, DeviceControl.VOLUME_DOWN -> volume(command.control, command.amount)
             DeviceControl.LOUDER, DeviceControl.QUIETER -> {
                 if (SystemClock.elapsedRealtime() >= volumeContextUntil) unavailable("No recent Friday volume change")
@@ -51,6 +54,30 @@ internal class HardwareActions(private val activity: Context) {
     }
 
     private fun audio() = activity.getSystemService(AudioManager::class.java) ?: error("No audio manager")
+
+    private fun setVolume(percent: Int): DeviceActionReceipt {
+        if (percent !in 0..100) return rejected("Volume must be 0 to 100 percent")
+        val audio = audio()
+        if (audio.isVolumeFixed || audio.mode != AudioManager.MODE_NORMAL) return unavailable("Media volume unavailable")
+        val stream = AudioManager.STREAM_MUSIC
+        val minimum = audio.getStreamMinVolume(stream)
+        val maximum = audio.getStreamMaxVolume(stream)
+        val target = minimum + ((maximum - minimum) * percent + 50) / 100
+        if (target > maxOf(minimum, maximum * 7 / 10)) return rejected("Requested volume exceeds Friday's limit")
+        audio.setStreamVolume(stream, target, 0)
+        if (audio.getStreamVolume(stream) != target) return uncertain("Media volume request unverified")
+        volumeContextUntil = SystemClock.elapsedRealtime() + 90_000L
+        return verified("Media volume $target of $maximum", target)
+    }
+
+    private fun mute(muted: Boolean): DeviceActionReceipt {
+        val audio = audio()
+        if (audio.isVolumeFixed || audio.mode != AudioManager.MODE_NORMAL) return unavailable("Media volume unavailable")
+        val stream = AudioManager.STREAM_MUSIC
+        audio.adjustStreamVolume(stream, if (muted) AudioManager.ADJUST_MUTE else AudioManager.ADJUST_UNMUTE, 0)
+        return if (audio.isStreamMute(stream) == muted) verified(if (muted) "Media muted" else "Media unmuted")
+            else uncertain("Media mute request unverified")
+    }
 
     private fun volume(control: DeviceControl, percent: Int = 0): DeviceActionReceipt {
         val audio = audio()
@@ -130,6 +157,7 @@ internal class HardwareActions(private val activity: Context) {
         val manager = activity.getSystemService(MediaSessionManager::class.java) ?: return unavailable("Media sessions unavailable")
         val listener = ComponentName(activity, FridayMediaSessionAccess::class.java)
         val action = when (control) {
+            DeviceControl.MEDIA_TOGGLE -> 0L
             DeviceControl.MEDIA_PLAY -> PlaybackState.ACTION_PLAY
             DeviceControl.MEDIA_PAUSE -> PlaybackState.ACTION_PAUSE
             DeviceControl.MEDIA_NEXT -> PlaybackState.ACTION_SKIP_TO_NEXT
@@ -138,13 +166,21 @@ internal class HardwareActions(private val activity: Context) {
         }
         val eligible = manager.getActiveSessions(listener).filter { controller ->
             val state = controller.playbackState ?: return@filter false
-            state.actions and action != 0L && when (control) {
+            if (control == DeviceControl.MEDIA_TOGGLE) {
+                (state.state == PlaybackState.STATE_PLAYING && state.actions and PlaybackState.ACTION_PAUSE != 0L) ||
+                    (state.state == PlaybackState.STATE_PAUSED && state.actions and PlaybackState.ACTION_PLAY != 0L)
+            } else state.actions and action != 0L && when (control) {
                 DeviceControl.MEDIA_PLAY -> state.state in listOf(PlaybackState.STATE_PAUSED, PlaybackState.STATE_STOPPED)
                 else -> state.state == PlaybackState.STATE_PLAYING
             }
         }
         val single = eligible.singleOrNull() ?: return unavailable("No single eligible media session")
         when (control) {
+            DeviceControl.MEDIA_TOGGLE -> when (single.playbackState?.state) {
+                PlaybackState.STATE_PLAYING -> single.transportControls.pause()
+                PlaybackState.STATE_PAUSED -> single.transportControls.play()
+                else -> return unavailable("Media state changed")
+            }
             DeviceControl.MEDIA_PLAY -> single.transportControls.play()
             DeviceControl.MEDIA_PAUSE -> single.transportControls.pause()
             DeviceControl.MEDIA_NEXT -> single.transportControls.skipToNext()

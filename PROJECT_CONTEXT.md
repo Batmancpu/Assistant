@@ -1,3 +1,7 @@
+## Reliability First checkpoint — 19 Dec 2026
+
+Owner issued GO for docs/FRIDAY_RELIABILITY_FIRST.md and docs/FRIDAY_NATURAL_COMMANDS.md. See docs/reliability/STATUS.md for current evidence and remaining gates. Candidate adds bounded natural phrase parsing, compound durations, timer query, typed volume and media controls, and a pinned model-input cache. Local Kotlin/JUnit subset passed 14 tests with Android-independent stubs. This does not establish Android build or acoustic accuracy. RELEASE_READY=0; full model packaging retained for candidate. Physical acceptance and engine comparisons remain pending.
+
 Warning: truncated output (original token count: 28551)
 Total output lines: 234
 

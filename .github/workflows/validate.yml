@@ -33,6 +33,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
+      - name: Restore pinned model inputs
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/libs/sherpa-onnx-2.0.3.aar
+            build/model-payload
+          key: friday-model-inputs-${{ runner.os }}-${{ hashFiles('scripts/fetch-models.sh', 'app/src/main/assets/model.properties') }}
       - name: Fetch pinned model and runtime
         run: bash scripts/fetch-models.sh
       - name: Match packaged ARM64 ONNX Runtime to pinned upstream archive

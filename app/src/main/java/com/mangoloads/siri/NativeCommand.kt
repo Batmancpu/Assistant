@@ -8,7 +8,7 @@ sealed interface NativeCommand {
         override val label = "Review reminder"
     }
     data class Device(val control: DeviceControl, val amount: Int = 0) : NativeCommand {
-        override val label = if (control == DeviceControl.BRIGHTNESS) "Set brightness to $amount percent" else if (amount > 0) "${control.label} by $amount percent" else control.label
+        override val label = if (control == DeviceControl.VOLUME_SET) "Set media volume to $amount percent" else if (control == DeviceControl.BRIGHTNESS) "Set brightness to $amount percent" else if (amount > 0) "${control.label} by $amount percent" else control.label
     }
     data object Cancel : NativeCommand { override val label = "Cancel" }
     data class Calculation(val expression: String, val result: String) : NativeCommand {
@@ -24,6 +24,7 @@ sealed interface NativeCommand {
     data class Timer(val seconds: Int) : NativeCommand {
         override val label = "Start a ${seconds}-second timer"
     }
+    data object TimerQuery : NativeCommand { override val label = "Check timers" }
     data class TimerEdit(val action: TimerChange, val seconds: Int = 0) : NativeCommand {
         override val label = "Change selected timer"
     }
@@ -33,7 +34,7 @@ sealed interface NativeCommand {
 }
 
 enum class SettingsPage(val label: String) {
-    MAIN("Settings"), BATTERY("battery settings"), WIFI("Wi-Fi settings"), BLUETOOTH("Bluetooth settings")
+    MAIN("Settings"), BATTERY("battery settings"), WIFI("Wi-Fi settings"), BLUETOOTH("Bluetooth settings"), DISPLAY("display settings")
 }
 
 internal object NativeCommandParser {
@@ -74,7 +75,7 @@ internal object NativeCommandParser {
     fun normalize(raw: String): String {
         if (raw.length > 120) return ""
         return raw.lowercase(Locale.ROOT).trim().trimEnd('.', '!', '?').replace(Regex("\\s+"), " ")
-            .replaceFirst(polite, "").removeSuffix(" please").replaceFirst(Regex("^take me to "), "open ")
+            .replaceFirst(polite, "").removeSuffix(" please").replaceFirst(Regex("^(?:take me to|go to) "), "open ")
     }
 
     fun parse(raw: String): NativeCommand? = parseNormalized(normalize(raw))
@@ -82,6 +83,7 @@ internal object NativeCommandParser {
     /** Parse the already canonical text used for stability comparison and preview classification. */
     fun parseNormalized(text: String): NativeCommand? {
         if (text.length > 120 || text.isBlank()) return null
+        CorePhraseGrammar.parse(text)?.let { return it }
         relative.matchEntire(text)?.let {
             val (verb, target, quantity) = it.destructured
             val amount = if (quantity.isEmpty()) 0 else number(quantity)?.takeIf { n -> n in 1..100 } ?: return null
@@ -116,13 +118,10 @@ internal object NativeCommandParser {
             "settings", "open settings" -> return NativeCommand.OpenSettings(SettingsPage.MAIN)
             "open battery settings" -> return NativeCommand.OpenSettings(SettingsPage.BATTERY)
             "open wifi settings", "open wi-fi settings" -> return NativeCommand.OpenSettings(SettingsPage.WIFI)
-            "open bluetooth settings" -> return NativeCommand.OpenSettings(SettingsPage.BLUETOOTH)
+            "open bluetooth settings", "show bluetooth settings" -> return NativeCommand.OpenSettings(SettingsPage.BLUETOOTH)
+            "show wifi settings", "show wi-fi settings" -> return NativeCommand.OpenSettings(SettingsPage.WIFI)
+            "open display settings", "show display settings" -> return NativeCommand.OpenSettings(SettingsPage.DISPLAY)
             "whatsapp", "files", "phone" -> return NativeCommand.Launch(text)
-        }
-        val correction = text.split(Regex(",? actually,? "), limit = 3)
-        if (correction.size > 1) {
-            if (correction.size != 2 || parseTimer(correction[0]) == null) return null
-            return parseTimer("set a timer for " + correction[1].removePrefix("make it "))
         }
         parseTimer(text)?.let { return it }
         for ((prefix, change) in listOf("make it " to TimerChange.REPLACE, "add " to TimerChange.ADD, "subtract " to TimerChange.SUBTRACT)) {
@@ -154,7 +153,7 @@ internal object NativeCommandParser {
         return (amount * multiplier).takeIf { it in 1..3600 }?.let { NativeCommand.Timer(it) }
     }
 
-    private fun number(raw: String): Int? {
+    internal fun number(raw: String): Int? {
         val normalized = raw.replace('-', ' ')
         if (normalized.matches(Regex("[0-9]{1,3}"))) return normalized.toInt()
         if (normalized == "one hundred") return 100

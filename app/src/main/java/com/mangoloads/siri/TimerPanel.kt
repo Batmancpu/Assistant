@@ -37,7 +37,10 @@ internal class TimerPanel(private val activity: Activity, private val allowed: (
     fun apply(change: NativeCommand.TimerEdit): TimerMutationReceipt = safely {
         if (!allowed()) return@safely TimerMutationReceipt(TimerMutationState.REJECTED, "Unlock Friday to change a timer")
         val now = store.clock().elapsed
-        val id = selection.resolve(now) ?: return@safely TimerMutationReceipt(TimerMutationState.REJECTED, "Select a timer first")
+        val active = store.read().filter { it.paused || it.remaining(store.clock()) > 0 }
+        val id = selection.resolve(now)?.takeIf { candidate -> active.any { it.id == candidate } }
+            ?: active.singleOrNull()?.id
+            ?: return@safely TimerMutationReceipt(TimerMutationState.REJECTED, "Select a timer first")
         val receipt = store.change(id, change.action, change.seconds * 1000L)
         if (receipt.state == TimerMutationState.UPDATED) {
             if (change.action == TimerChange.CANCEL) selection.clear() else selection.select(id, now)

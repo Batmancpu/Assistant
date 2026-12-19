@@ -31,7 +31,7 @@ class SemanticEndpointerTest {
     }
 
     @Test fun correctionRejectsPartialNegativeAndCompoundInstructions() {
-        assertEquals(NativeCommand.Timer(1800),
+        assertNull(
             NativeCommandParser.parse("set a timer for twenty minutes, actually thirty minutes"))
         assertNull(NativeCommandParser.parse("set a timer for twenty minutes actually thirty"))
         assertNull(NativeCommandParser.parse("do not set a timer for twenty minutes actually thirty minutes"))

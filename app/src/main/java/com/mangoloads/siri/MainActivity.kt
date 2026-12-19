@@ -494,6 +494,10 @@ open class MainActivity : Activity() {
                             DeviceActionState.REQUESTED -> CardPhase.REQUESTED
                             DeviceActionState.REJECTED, DeviceActionState.UNAVAILABLE, DeviceActionState.UNCERTAIN -> CardPhase.ERROR
                         }, receipt.detail, dismiss = true)
+                    } else if (command is NativeCommand.TimerQuery) {
+                        val summary = try { TimerStore(this).summary() } catch (_: Exception) { null }
+                        showCard(if (summary != null) CardPhase.RESULT else CardPhase.ERROR,
+                            summary ?: "Timer state unavailable", dismiss = true)
                     } else if (command is NativeCommand.Timer || command is NativeCommand.TimerEdit) {
                         val outcome = if (command is NativeCommand.Timer) timers.create(command.seconds)
                             else timers.apply(command as NativeCommand.TimerEdit)

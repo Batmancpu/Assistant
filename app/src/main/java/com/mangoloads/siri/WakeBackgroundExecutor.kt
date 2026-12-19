@@ -26,6 +26,7 @@ internal object WakeBackgroundExecutor {
         }
         return try {
             when (val command = task.native()) {
+                NativeCommand.TimerQuery -> DirectLocalActions.Result(HandsFreeTrial.Outcome.CONTROL_UPDATED, TimerStore(c).summary())
                 is NativeCommand.TimerEdit -> {
                     val store = TimerStore(c)
                     val now = store.clock()

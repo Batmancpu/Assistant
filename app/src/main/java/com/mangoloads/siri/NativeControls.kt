@@ -15,13 +15,14 @@ internal class NativeControls(private val activity: Activity) {
     fun request(command: NativeCommand): CommandHandoffReceipt {
         val target = when (command) {
             is NativeCommand.Communication, is NativeCommand.Cancel, is NativeCommand.Calculation,
-            is NativeCommand.Timer, is NativeCommand.TimerEdit, is NativeCommand.Device, is NativeCommand.ReminderDraft -> null
+            is NativeCommand.Timer, NativeCommand.TimerQuery, is NativeCommand.TimerEdit, is NativeCommand.Device, is NativeCommand.ReminderDraft -> null
             is NativeCommand.Launch -> resolveLauncher(command.app)
             is NativeCommand.OpenSettings -> systemSettings(when (command.destination) {
                 SettingsPage.MAIN -> Settings.ACTION_SETTINGS
                 SettingsPage.BATTERY -> Settings.ACTION_BATTERY_SAVER_SETTINGS
                 SettingsPage.WIFI -> Settings.ACTION_WIFI_SETTINGS
                 SettingsPage.BLUETOOTH -> Settings.ACTION_BLUETOOTH_SETTINGS
+                SettingsPage.DISPLAY -> Settings.ACTION_DISPLAY_SETTINGS
             })
             is NativeCommand.Alarm -> Intent(AlarmClock.ACTION_SET_ALARM)
                 .putExtra(AlarmClock.EXTRA_HOUR, command.hour)

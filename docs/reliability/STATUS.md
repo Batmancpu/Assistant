@@ -12,13 +12,13 @@
 | Task | State | Evidence / remaining |
 | --- | --- | --- |
 | R0 | Partial | Baseline and workflow inspected; exact physical state unavailable. |
-| R1 | Partial | Upstream review started; candidate benchmarks and rights inventory pending. |
+| R1 | Partial | Host Sherpa/Vosk synthetic comparison and upstream review in RECOGNIZER_REVIEW.md; Android challenger and held-out real speech pending. |
 | R2 | Partial | Typed phrase regression tests added; licensed held-out acoustic corpus and guided device evaluation pending. |
 | R3 | Partial | Compact grammar and bounded typed actions added; recognizer comparison and measured size pending. |
 | R4 | Pending | Existing active-media block retained until stronger wake and rejection evidence. |
-| R5 | Partial | Timer queries, volume controls, media toggle and aliases added; device action verification pending. |
+| R5 | Partial | Timer queries, volume controls, media toggle and aliases added; explicit foreground activation can handle timer/brightness during playback. Device verification pending. |
 | R6 | Pending | Expansion gated on core device evidence. |
-| R7 | Partial | Pinned model input cache added; timing and full workflow verification pending. |
+| R7 | Partial | Pinned model input cache added. Run 50464979308 failed on a Kotlin context reference; repaired in a7a86ea, run 50465270796 passed in 169 s. Baseline 49528695381 took 154 s. Cache benefit requires a warm run. |
 | R8 | Device pending | No connected OPPO; real speech, media, battery, mic handoff and lock tests outstanding. |
 | R9 | Pending | Full bundle configured for candidate; RELEASE_READY remains 0. |
 | R10 | Pending | Final release verification and handoff outstanding. |
@@ -30,3 +30,7 @@ BackgroundWakeService retains PCM after a KWS hit, StreamingSpeech provides ASR,
 ## Next work
 
 Verify the exact candidate workflow, compare licensed recognizers on identical audio, complete device evaluation and resolve remaining gates before publishing. Never infer physical acceptance from CI.
+
+## Verification checkpoint
+
+The 17-test local Kotlin subset passed with Android-independent stubs, including all 20 core intent text mappings. Android CI success applies to a7a86ea and predates the latest explicit foreground media change. The foreground media change and guided non-executing 24-prompt evaluation require another exact-source run. No signed candidate was published.

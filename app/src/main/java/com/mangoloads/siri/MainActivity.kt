@@ -110,6 +110,7 @@ open class MainActivity : Activity() {
     private val practiceTransfer by lazy {
         PracticeTransfer(this, practiceVault, ::canUseFriday) { status.text = it }
     }
+    private var coreEvaluation: CoreEvaluation? = null
     private lateinit var practiceButton: Button
     private lateinit var status: TextView
     private lateinit var button: Button
@@ -412,6 +413,23 @@ open class MainActivity : Activity() {
             }
         }
         layout.addView(practiceButton)
+        layout.addView(Button(this).apply {
+            text = "Test core commands"
+            setOnClickListener {
+                if (!canUseFriday() || !power.enabled || workerActive || thermallyLimited) return@setOnClickListener
+                if (!permitted()) { requestFor(112, Manifest.permission.RECORD_AUDIO); return@setOnClickListener }
+                val dialog = android.app.AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Core command check")
+                    .setMessage("Test 24 spoken prompts without executing any actions. Only aggregate results are retained for this session.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Start") { _, _ ->
+                        coreEvaluation = CoreEvaluation()
+                        showCoreTrial()
+                    }.create()
+                noticeDialog = dialog
+                dialog.show()
+            }
+        })
         layout.addView(Button(this).apply {
             text = "Reset practice history"
             setOnClickListener {
@@ -1564,9 +1582,37 @@ open class MainActivity : Activity() {
         } == true
     } catch (_: RuntimeException) { false }
 
+    private fun showCoreTrial() {
+        val evaluation = coreEvaluation ?: return
+        val trial = evaluation.current
+        if (trial == null) {
+            val summary = evaluation.summary()
+            coreEvaluation = null
+            val dialog = android.app.AlertDialog.Builder(this)
+                .setTitle("Core command results")
+                .setMessage(summary + "\nThis check does not test background wake or battery.")
+                .setPositiveButton("Copy") { _, _ ->
+                    val clipboard = getSystemService(android.content.ClipboardManager::class.java)
+                    clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Friday aggregate results", summary))
+                }.setNegativeButton("Close", null).create()
+            noticeDialog = dialog
+            dialog.show()
+            return
+        }
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setTitle("Core check ${evaluation.position}/${evaluation.size}")
+            .setMessage("Say: ${trial.prompt}")
+            .setNegativeButton("End check") { _, _ -> coreEvaluation = null }
+            .setPositiveButton("Listen") { _, _ ->
+                if (coreEvaluation === evaluation) start(trial = trial)
+            }.create()
+        noticeDialog = dialog
+        dialog.show()
+    }
+
     private fun start(wakeTest: Boolean = false, drill: WakeEnrollment? = null, practice: Drill? = null,
-        waitForLease: Boolean = false) {
-        val source = if (waitForLease) TraceSource.NATIVE else if (wakeTest) TraceSource.WAKE else if (practice != null) TraceSource.TRAINING else TraceSource.MANUAL
+        waitForLease: Boolean = false, trial: CoreTrial? = null) {
+        val source = if (waitForLease) TraceSource.NATIVE else if (wakeTest) TraceSource.WAKE else if (practice != null || trial != null) TraceSource.TRAINING else TraceSource.MANUAL
         FridayTrace.event(this, source, TraceEvent.START)
         if (!canUseFriday() || !power.enabled || thermallyLimited || workerActive || importing || acousticCalibration.active() || !permitted()) {
             FridayTrace.event(this, source, TraceEvent.START_BLOCKED, canUseFriday().bit(), power.enabled.bit(), thermallyLimited.bit(), workerActive.bit(), permitted().bit()); return
@@ -1580,7 +1626,7 @@ open class MainActivity : Activity() {
         val t = gate.activate() ?: return
         // Revoke the previous action session and stop wake capture before every foreground entry.
         // The file lease is the release acknowledgement, not an arbitrary sleep.
-        val resumePermit = HandsFreeTrial.pauseForManual(this, !wakeTest && drill == null && practice == null && wakeServiceRunning())
+        val resumePermit = HandsFreeTrial.pauseForManual(this, !wakeTest && drill == null && practice == null && trial == null && wakeServiceRunning())
         FridayTrace.event(this, source, TraceEvent.STOP_REQUEST)
         stopService(Intent(this, BackgroundWakeService::class.java))
         // Acquire on the worker, not the UI thread.
@@ -1601,6 +1647,7 @@ open class MainActivity : Activity() {
             var peak = 0
             var clipped = 0
             var drillResult: Boolean? = null
+            var trialFinalized = false
             val pcm = ShortArray(320)
             val samples = FloatArray(320)
             var callback: AudioManager.AudioRecordingCallback? = null
@@ -1710,7 +1757,7 @@ open class MainActivity : Activity() {
                 FridayTrace.event(this, source, TraceEvent.MIC_READY, maxOf(min, 6400).toLong(), MediaRecorder.AudioSource.MIC.toLong(), (rec.activeRecordingConfiguration?.isClientSilenced == true).bit())
                 if (!gate.capturing(t)) return@Thread
                 stage = 5L
-                update(t, practice?.let { "Ready — say ${it.prompt}" } ?: drill?.instruction ?: if (wakeTest) "Ready — say ${WakeConfig.PHRASE} and a command" else "Ready — speak now")
+                update(t, trial?.let { "Ready — say ${it.prompt}" } ?: practice?.let { "Ready — say ${it.prompt}" } ?: drill?.instruction ?: if (wakeTest) "Ready — say ${WakeConfig.PHRASE} and a command" else "Ready — speak now")
                 captureDeadline.set(SystemClock.elapsedRealtime() + if (wakeTest) 8_000L else 12_000L)
                 captureReader = Thread({
                     val readFrame = ShortArray(pcm.size)
@@ -1864,6 +1911,7 @@ open class MainActivity : Activity() {
                             val finalText = if (wakeTest && detected) WakeTail.command(finished) else finished
                             val stable = endpointer.stableFinal(finalText, nativeEndpoint)
                             preview = gate.finish(t, finalText, stable)
+                            trialFinalized = true
                             FridayTrace.event(this, source, TraceEvent.FINAL, finalText.isNotBlank().bit(), (preview?.instruction != null).bit(), (stable != null).bit(), (wakeTest && detected).bit())
                             outcome = if (preview == null) "No supported preview" else "Supported recognition preview"
                         }
@@ -1939,7 +1987,13 @@ open class MainActivity : Activity() {
                                 feedback.cue(cameraActivation, cue)
                             }
                             if (canUseFriday() && !power.enabled) status.text = "Off"
-                            else if (canUseFriday() && practice != null && gate.current(t)) {
+                            else if (trial != null) {
+                                val evaluation = coreEvaluation
+                                if (canUseFriday() && evaluation?.current === trial) {
+                                    evaluation.record(trialFinalized, preview)
+                                    showCoreTrial()
+                                } else coreEvaluation = null
+                            } else if (canUseFriday() && practice != null && gate.current(t)) {
                                 val match = preview?.instruction == practice.command
                                 status.text = try {
                                     practiceVault.record(practice, match)
@@ -1974,8 +2028,9 @@ open class MainActivity : Activity() {
                                         getSharedPreferences("friday-controls", MODE_PRIVATE).getBoolean("direct-local-timers", true) &&
                                         endpointNs > 0L && SystemClock.elapsedRealtimeNanos() - endpointNs in 0L..3_000_000_000L &&
                                         canUseFriday() && power.enabled && permitted() && !thermallyLimited &&
-                                        WakeDispatchPolicy.automaticAuthorityAllowed(
-                                            getSystemService(android.media.AudioManager::class.java)?.isMusicActive ?: true) &&
+                                        // This path follows an explicit foreground activation. Background wake
+                                        // dispatch keeps its separate media policy in WakeActionReceiver.
+                                        source in setOf(TraceSource.MANUAL, TraceSource.NATIVE) &&
                                         gate.consumeDirect(result)) {
                                         FridayTrace.event(this@MainActivity, source, TraceEvent.ACTION_AUTH, 1L)
                                         val executed = DirectLocalActions.execute(this@MainActivity, direct)

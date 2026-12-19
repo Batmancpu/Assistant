@@ -1,3 +1,7 @@
+## Reliability First follow-up — 19 Dec 2026
+
+Android source a7a86ea passed Actions 50465270796 after repair of the timer query context error in 03aa1f7 (run 50464979308). The foreground manual path now permits stable timer/brightness actions during media playback; background media policy remains blocked pending acoustic evidence. Added a non-executing 24-prompt guided core check with in-memory aggregate results, and a host comparison harness. Synthetic Sherpa/Vosk results and limitations are in docs/reliability/RECOGNIZER_REVIEW.md. Local Kotlin subset passed 17 tests using Android-independent stubs. Exact Android build for this follow-up is pending. No signed release or device acceptance claimed.
+
 ## Reliability First checkpoint — 19 Dec 2026
 
 Owner issued GO for docs/FRIDAY_RELIABILITY_FIRST.md and docs/FRIDAY_NATURAL_COMMANDS.md. See docs/reliability/STATUS.md for current evidence and remaining gates. Candidate adds bounded natural phrase parsing, compound durations, timer query, typed volume and media controls, and a pinned model-input cache. Local Kotlin/JUnit subset passed 14 tests with Android-independent stubs. This does not establish Android build or acoustic accuracy. RELEASE_READY=0; full model packaging retained for candidate. Physical acceptance and engine comparisons remain pending.

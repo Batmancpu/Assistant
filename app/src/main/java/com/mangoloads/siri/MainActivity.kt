@@ -2039,15 +2039,42 @@ open class MainActivity : Activity() {
                                         report = metrics + "\nDirect action outcome: " + executed.outcome.name
                                         showCard(if (executed.outcome in setOf(HandsFreeTrial.Outcome.TIMER_STARTED, HandsFreeTrial.Outcome.SETTING_UPDATED))
                                             CardPhase.RESULT else CardPhase.ERROR, executed.detail, dismiss = true)
-                                    } else if (practice == null && !wakeTest && instruction is NativeCommand.OpenSettings &&
-                                        result?.evidence == RecognitionEvidence.STABLE_ACOUSTIC_FINAL) {
-                                        // Manual push-to-talk and exact complete allowlisted settings grammar.
-                                        if (canUseFriday() && power.enabled && gate.current(t)) {
-                                            val handoff = controls.request(instruction)
-                                            showCard(if (handoff.state == HandoffState.STARTED) CardPhase.REQUESTED else CardPhase.ERROR,
-                                                if (handoff.state == HandoffState.STARTED) instruction.label else handoff.detail, dismiss = true)
-                                            userOutcome = handoff.detail
+                                    } else if (practice == null && !wakeTest && result != null && instruction != null &&
+                                        direct == null && ManualCorePolicy.eligible(instruction) &&
+                                        result.evidence == RecognitionEvidence.STABLE_ACOUSTIC_FINAL &&
+                                        endpointNs > 0L && SystemClock.elapsedRealtimeNanos() - endpointNs in 0L..3_000_000_000L &&
+                                        canUseFriday() && power.enabled && permitted() && !thermallyLimited &&
+                                        source in setOf(TraceSource.MANUAL, TraceSource.NATIVE) && gate.consumeDirect(result)) {
+                                        val detail: String
+                                        val phase: CardPhase
+                                        when (instruction) {
+                                            is NativeCommand.Device -> {
+                                                val receipt = hardware.request(instruction)
+                                                detail = receipt.detail
+                                                phase = when (receipt.state) {
+                                                    DeviceActionState.VERIFIED -> CardPhase.RESULT
+                                                    DeviceActionState.REQUESTED -> CardPhase.REQUESTED
+                                                    else -> CardPhase.ERROR
+                                                }
+                                            }
+                                            NativeCommand.TimerQuery -> {
+                                                val summary = try { TimerStore(this@MainActivity).summary() } catch (_: Exception) { null }
+                                                detail = summary ?: "Timer state unavailable"
+                                                phase = if (summary != null) CardPhase.RESULT else CardPhase.ERROR
+                                            }
+                                            is NativeCommand.TimerEdit -> {
+                                                val receipt = timers.apply(instruction)
+                                                detail = receipt.detail
+                                                phase = if (receipt.state == TimerMutationState.UPDATED) CardPhase.RESULT else CardPhase.ERROR
+                                            }
+                                            else -> {
+                                                val receipt = controls.request(instruction)
+                                                detail = if (receipt.state == HandoffState.STARTED) instruction.label else receipt.detail
+                                                phase = if (receipt.state == HandoffState.STARTED) CardPhase.REQUESTED else CardPhase.ERROR
+                                            }
                                         }
+                                        showCard(phase, detail, dismiss = true)
+                                        userOutcome = detail
                                     } else if (practice == null && !wakeTest && result != null && instruction != null) {
                                         showCard(CardPhase.CONFIRMATION, "")
                                         confirmation.offer(result, SystemClock.elapsedRealtime())

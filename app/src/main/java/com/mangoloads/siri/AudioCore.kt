@@ -107,7 +107,7 @@ class AudioGate {
         return RecognitionPreview(token, command,
             if (verified) RecognitionEvidence.STABLE_ACOUSTIC_FINAL else RecognitionEvidence.UNVERIFIED_ENDPOINT,
             instruction).also {
-            directPreview = if (verified && instruction?.let { value -> WakeTrialCommand.from(value) } != null) it else null
+            directPreview = if (verified && ManualCorePolicy.eligible(instruction)) it else null
         }
     }
     /** Only the actual, one-shot restricted final result from this gate may dispatch. */

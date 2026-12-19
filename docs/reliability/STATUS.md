@@ -33,4 +33,4 @@ Verify the exact candidate workflow, compare licensed recognizers on identical a
 
 ## Verification checkpoint
 
-The 17-test local Kotlin subset passed with Android-independent stubs, including all 20 core intent text mappings. Android CI success applies to a7a86ea and predates the latest explicit foreground media change. The foreground media change and guided non-executing 24-prompt evaluation require another exact-source run. No signed candidate was published.
+The 19-test local Kotlin subset passed with Android-independent stubs, including all 20 core intent text mappings. Android CI success applies to a7a86ea and predates the latest explicit foreground media change. The foreground media change and guided non-executing 24-prompt evaluation passed Actions 50466257746. Further changes add a bounded foreground-only core action policy and production-parser benchmark scoring. These require a new exact-source run. No signed candidate was published.

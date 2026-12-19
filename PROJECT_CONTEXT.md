@@ -1,3 +1,7 @@
+## Reliability First foreground and benchmark checkpoint — 19 Dec 2026
+
+Actions 50466257746 passed for source 52ca2f7. Follow-up adds a one-use stable-final foreground allowlist for core controls, keeping communication and background authorization separate. The synthetic production-parser benchmark found Sherpa 17/64 exact, 4 wrong positive and 0/32 false accepts. Modified beam search produced the same results with greater host compute. Vosk grammar produced 58/64 exact, 5 wrong positive and 3/32 false accepts; it is not selected for automatic dispatch. See docs/reliability/RECOGNIZER_REVIEW.md. Local Kotlin subset passed 19 tests; Android verification for this follow-up remains pending. No signed release was published.
+
 ## Reliability First follow-up — 19 Dec 2026
 
 Android source a7a86ea passed Actions 50465270796 after repair of the timer query context error in 03aa1f7 (run 50464979308). The foreground manual path now permits stable timer/brightness actions during media playback; background media policy remains blocked pending acoustic evidence. Added a non-executing 24-prompt guided core check with in-memory aggregate results, and a host comparison harness. Synthetic Sherpa/Vosk results and limitations are in docs/reliability/RECOGNIZER_REVIEW.md. Local Kotlin subset passed 17 tests using Android-independent stubs. Exact Android build for this follow-up is pending. No signed release or device acceptance claimed.

@@ -8,6 +8,25 @@ Host decode totals were 55.123 s and 16.990 s respectively in this run. The timi
 
 Reproduce with `tools/reliability/compare_synthetic.py`, pinned Python packages in its header, the official Vosk small English model and the verified Sherpa model payload from `scripts/fetch-models.sh`. No candidate weights are bundled by the harness.
 
+## Production parser scoring
+
+A second run passed each synthetic transcription through the actual Kotlin
+NativeCommandParser using `ScoreCommands.kt`. The Sherpa baseline produced
+17/64 exact targets, 43 rejections and 4 wrong positive actions, with 0/32
+negative false accepts. Vosk produced 58/64 exact targets, 1 rejection and
+5 wrong positive actions, with 3/32 negative false accepts. The scorer treats
+any parsed command on a negative as a false accept. These figures are smoke
+tests of synthetic segments, not deployment accuracy. They reveal that the
+restricted grammar can discard negation or other words and produce a valid
+but wrong command. The optional Sherpa modified-beam run scored the same 17/64 exact targets, with 4 wrong positives and 0/32 false accepts, and took longer on this host. Keep Vosk out of automatic dispatch until the false-action
+problem is resolved on independent audio. Do not select either engine as
+production-ready from these results.
+
+Use `--trace /tmp/synthetic.tsv` on the comparison tool to export generated
+transcripts, then compile `ScoreCommands.kt` in the same Kotlin module as
+the parser and feed the TSV to its main function. The trace option is for
+synthetic fixtures only. Never use it for owner recordings.
+
 ## Candidates
 
 | Project | Evidence and decision |
